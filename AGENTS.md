@@ -1,0 +1,60 @@
+# AGENTS.md — Operational Guidelines for `header-lens`
+
+This file defines mandatory engineering, security, and workflow rules for AI agents and human contributors working on `header-lens`.
+
+## 1. Project Overview & Architecture
+
+`header-lens` is a lightweight HTTP security headers and DNS posture auditor running 100% on Cloudflare Workers (Static Assets + Hono Edge API).
+
+- **Frontend (`src/`)**: Vite + React + strict TypeScript + Tailwind CSS + Lucide icons. Built to `./dist` and served via Cloudflare Static Assets (`not_found_handling: "single-page-application"`).
+- **Edge API (`src/worker/`)**: Hono application mounted at `/api/*` (`run_worker_first: ["/api/*"]` in `wrangler.jsonc`).
+- **Validation & Testing**: Zod for runtime schema validation; Vitest for unit and integration tests.
+
+## 2. Mandatory Coding Standards
+
+- **Strict TypeScript — zero `any`**:
+  - `strict: true`, `noUncheckedIndexedAccess: true`, `noImplicitOverride: true`, and `exactOptionalPropertyTypes: true` (where practical) must stay enabled.
+  - Never use `any`, `@ts-ignore`, or `@ts-expect-error` to bypass type errors. Use `unknown` + Zod schemas or explicit type guards instead.
+- **Keep frontend and Worker types cleanly separated**:
+  - Frontend code uses DOM/browser types (`tsconfig.app.json`).
+  - Worker code uses Cloudflare Workers runtime types (`tsconfig.worker.json`).
+  - Shared pure TypeScript types/schemas (if introduced) must have zero runtime environment assumptions.
+
+## 3. Privacy & Zero-PII Policy
+
+- **Zero PII**: Never log, store, cache, or echo personally identifiable information (client IP addresses, `CF-Connecting-IP`, `Authorization` headers, cookies, query tokens, or user agents).
+- Error responses must return clean, structured, non-sensitive error codes and messages — never raw stack traces or internal environment details.
+- Do not introduce third-party analytics, telemetry scripts, or external trackers.
+
+## 4. Defensive Security Rules (Non-Negotiable)
+
+- **Mandatory Anti-SSRF Validation**:
+  - Every user-supplied domain or URL **must** pass through `src/worker/security/domainValidator.ts` (`validateDomain`) before any outbound network call, DNS query, or processing.
+  - Reject literal IPv4/IPv6 addresses (including hex, octal, decimal, shorthand, and IPv4-mapped IPv6), `localhost`, reserved/private suffixes (`.local`, `.internal`, `.localhost`, `.lan`, `.home.arpa`), explicit ports, embedded credentials (`user@host`), suspicious paths/queries, control characters, and domains without a valid public TLD.
+  - In future scanning phases, follow-up redirects must re-validate every hop against the anti-SSRF validator, enforce strict hop/timeout/body-size limits, and never follow redirects to private/internal destinations.
+- **Defensive Response Headers**:
+  - All `/api/*` responses must pass through `src/worker/middleware/securityHeaders.ts`, enforcing strict `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a restrictive `Permissions-Policy`.
+- **Safe Output Rendering**:
+  - Never use `dangerouslySetInnerHTML` or inject unescaped remote header/DNS values into HTML/Markdown sinks.
+
+## 5. Cloudflare Bindings Governance
+
+- **Never introduce Cloudflare bindings** (KV, D1, R2, Queues, Durable Objects, Rate Limiting, Secrets, Service Bindings, AI, etc.) silently.
+- Before adding any binding:
+  1. Document its exact purpose, data retention/zero-PII impact, and failure mode in `README.md` (including the Architecture and Threat Model sections) and `AGENTS.md`.
+  2. Declare it explicitly in `wrangler.jsonc` and in a typed `Env` interface inside `src/worker/`.
+  3. Ensure local development and tests work deterministically without requiring production secrets.
+
+## 6. Git Workflow & Quality Gates
+
+- **Always work via Pull Requests**:
+  - Never push directly to `main`.
+  - Create a dedicated feature/fix branch (e.g. `feat/...`, `fix/...`, `docs/...`, `chore/...`) and open a PR targeting `main`.
+- **Required Pre-Commit Verification**:
+  Before committing or pushing any change, run and verify all three gates pass with **0 errors**:
+  ```bash
+  npm run typecheck
+  npm test
+  npm run build
+  ```
+- Also ensure `npm audit --audit-level=high` passes with no high/critical vulnerabilities (enforced in `.github/workflows/ci.yml`).
