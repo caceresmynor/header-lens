@@ -1,75 +1,82 @@
-# header-lens
+# header-lens `v1.0.0`
 
-Edge-based HTTP security headers & DNS posture auditor built 100% on **Cloudflare Workers** (Static Assets + Hono API).
+Edge-based HTTP security headers & DNS posture auditor built 100% on **Cloudflare Workers** (Static Assets + Hono API + optional KV, D1, and Turnstile).
 
-> **Project Status:** Phase 3 (Remediation & Safe Export) — Defensive HTTP/DoH audit engine, deterministic 0–100 scoring, copyable remediation snippets (Cloudflare `_headers`/DNS, Hono, Nginx), zero-dependency report exports (Markdown, JSON, CWE-1236-safe CSV, PDF via print CSS), and mobile UX polish are live. KV cache, anonymous D1 metrics, and Turnstile arrive in Phase 4.
+> **Production Ready (`v1.0.0`):** Defensive HTTP header & DoH DNS inspection, deterministic `0–100` scoring, copyable multi-platform remediation snippets, zero-dependency safe exports (Markdown, JSON, CWE-1236 CSV, PDF), edge caching in **Cloudflare KV**, anonymous Zero-PII telemetry in **Cloudflare D1**, and anti-bot verification via **Cloudflare Turnstile** — all with graceful degradation when optional bindings are not attached.
 
 ## Purpose
 
-`header-lens` provides a fast, privacy-preserving, stateless console to evaluate a public domain's web and DNS security posture directly from the edge — with zero user tracking, zero PII retention, and defense-in-depth protections against SSRF, XSS, and spreadsheet formula injection.
+`header-lens` provides a fast, privacy-preserving console to evaluate a public domain's HTTP security headers and DNS posture directly from the Cloudflare edge — with zero user tracking, zero PII storage, and defense-in-depth protections against SSRF, abuse, XSS, and CSV formula injection.
 
 ## Architecture
 
-A single Cloudflare Worker serves both the compiled SPA static assets (`./dist`) and the `/api/*` Hono backend (`run_worker_first: ["/api/*"]`), with zero Cloudflare KV/D1/Turnstile bindings in Phases 1–3.
+A single Cloudflare Worker serves both the compiled SPA static assets (`./dist`) and the `/api/*` Hono backend (`run_worker_first: ["/api/*"]`), protected by Cloudflare WAF at the edge and optionally backed by KV, D1, and Turnstile.
 
 ```mermaid
 flowchart LR
-  User["Browser / Client"] -->|"GET /* (SPA Assets)"| Assets["Cloudflare Static Assets (./dist)"]
-  User -->|"GET/POST /api/*"| Worker["Cloudflare Worker (Hono API)"]
+  User["Browser / Client"] -->|"HTTPS"| WAF["Cloudflare WAF (Free Rate Limiting)"]
+  WAF -->|"GET /* (SPA Assets)"| Assets["Cloudflare Static Assets (./dist)"]
+  WAF -->|"GET/POST /api/*"| Worker["Cloudflare Worker (Hono API)"]
   subgraph WorkerBoundary["src/worker/"]
     Worker --> SecHeaders["securityHeaders Middleware"]
-    SecHeaders --> Health["GET /api/health"]
+    SecHeaders --> Health["GET /api/health (capabilities)"]
+    SecHeaders --> Stats["GET /api/stats"]
     SecHeaders --> Validate["POST /api/validate (Zod)"]
     SecHeaders --> Audit["POST /api/audit (Zod)"]
     Validate --> AntiSSRF["domainValidator (Anti-SSRF)"]
     Audit --> AntiSSRF
-    AntiSSRF --> HttpAudit["httpAudit (Manual Redirects <= 3, 4s Timeout)"]
-    AntiSSRF --> DnsAudit["dnsAudit (Cloudflare DoH JSON, 4s Timeout)"]
+    AntiSSRF --> Turnstile["Turnstile siteverify (Optional)"]
+    Turnstile --> KVCache["auditCache (KV, 600s TTL)"]
+    KVCache -->|"Cache Miss"| HttpAudit["httpAudit (<= 3 Hops, 4s Timeout)"]
+    KVCache -->|"Cache Miss"| DnsAudit["dnsAudit (Cloudflare DoH, 4s Timeout)"]
     HttpAudit --> Scoring["scoring (0-100, A+ to F)"]
     DnsAudit --> Scoring
+    Scoring -.->|"waitUntil (Live Scans Only)"| D1["telemetryStore (D1 Zero-PII)"]
   end
+  Turnstile -->|"POST siteverify"| CFChallenge["challenges.cloudflare.com"]
+  KVCache <--> KV[("Cloudflare KV (AUDIT_CACHE)")]
+  D1 --> DB[("Cloudflare D1 (AUDIT_DB)")]
+  Stats --> DB
   HttpAudit -->|"Guarded HTTPS/HTTP"| Target["Public Target Domain"]
   DnsAudit -->|"TXT / _dmarc / CAA"| DoH["cloudflare-dns.com/dns-query"]
 ```
 
 ## Threat Model
 
-| Threat | Attack Vector | Mitigation (Current & Planned) |
+| Threat | Attack Vector | Mitigation (`v1.0.0`) |
 | --- | --- | --- |
 | **SSRF** | Submitting loopback/private/metadata IPs (`127.0.0.1`, `169.254.169.254`, `[::1]`, hex `0x7f000001`, octal `0177.0.0.1`, decimal `2130706433`), `localhost`, reserved suffixes (`.local`, `.internal`, `.localhost`, `.lan`, `.home.arpa`), explicit ports, credentials (`user@host`), or parser-confusion characters (`\`, `%`, fullwidth Unicode). | **Enforced:** `src/worker/security/domainValidator.ts` strictly normalizes to ASCII public FQDNs and blocks all IP literals, reserved suffixes, ports, credentials, paths, queries, and non-ASCII characters before any outbound request. |
 | **Unsafe Redirects** | Public domain responds with `301`/`302`/`307`/`308` pointing to an internal IP (`127.0.0.1`, `169.254.169.254`), `localhost`, non-standard port, non-HTTP scheme, or infinite redirect loop. | **Enforced:** `src/worker/audit/httpAudit.ts` uses `redirect: "manual"`, caps redirects at 3 hops (`TOO_MANY_REDIRECTS`), resolves each `Location` header, blocks non-HTTP(S) schemes / credentials / non-standard ports, and re-runs `validateDomain` on every hop before fetching (`REDIRECT_SSRF_BLOCKED`). |
-| **Denial of Service (DoS)** | Oversized request payloads, slowloris/stalled upstream targets, giant HTTP response bodies, or abusive request bursts against the Worker. | **Enforced:** Strict input length cap (512 chars raw / 253 chars FQDN), 4000 ms per-request `AbortController` timeouts (`504`), immediate `response.body?.cancel()` so response bodies are never buffered, and 512-char truncation on echoed header values. **Phase 4:** Documented rate limiting / Turnstile. |
-| **XSS & Clickjacking** | Injecting malicious scripts via crafted domain inputs, echoed remote HTTP headers/DNS TXT records, or framing the console on untrusted sites. | **Enforced:** React auto-escaping with zero `dangerouslySetInnerHTML`, control-character stripping on remote headers/TXT records, strict `Content-Security-Policy` on both API (`default-src 'none'; frame-ancestors 'none'`) and Static Assets (`public/_headers`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and restrictive `Permissions-Policy`. |
-| **CSV Formula Injection (CWE-1236)** | Malicious remote HTTP headers or DNS TXT records starting with `=`, `+`, `-`, `@`, `\t`, `\r` (or leading spaces/control chars before them) executing spreadsheet commands when an exported `.csv` is opened in Excel or LibreOffice Calc. | **Enforced:** `src/utils/exporters.ts` (`neutralizeCsvFormula` + `escapeCsvCell`) prefixes any formula-triggering cell with a single quote (`'`), applies RFC 4180 escaping, and prepends a UTF-8 BOM (`\uFEFF`) for safe Excel decoding. |
-| **PII & Secret Leakage** | Logging client IP addresses, echoing `Set-Cookie` names/values, or returning query tokens from redirected URLs. | **Enforced:** Strictly stateless and zero-PII (`AGENTS.md`); `Set-Cookie` names and values are discarded immediately (only flag counts are reported), query strings/fragments are stripped from reported redirect URLs, no analytics/trackers, and `Cache-Control: no-store` on all API responses. |
-
-## Remediation & Export Features (Phase 3)
-
-### Copyable Remediation Engine (`src/utils/remediation.ts`)
-
-- **Per-Finding Guidance (`Cómo remediar`):** Every `fail` or `warn` finding includes ready-to-copy snippets tailored by platform:
-  - **Cloudflare (`public/_headers` / DNS):** static header rules for HTTP findings and copy-ready `TXT`/`CAA`/DNSSEC guidance for DNS findings.
-  - **Hono (Worker middleware):** TypeScript header and cookie snippets for Cloudflare Workers APIs.
-  - **Nginx:** `add_header ... always;`, HTTPS redirect, `server_tokens off`, and `proxy_cookie_flags` directives.
-- **Consolidated `public/_headers` Block:** One-click copyable Cloudflare `_headers` block combining only the missing or weak HTTP headers detected for the audited domain.
-- **Mobile & Subdomain UX:** Long `observed` values (> 160 chars) collapse cleanly on screen with expand/copy controls, and subdomains or shared hosting platforms (`*.workers.dev`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`, `*.github.io`, etc.) display a contextual DNS notice explaining apex inheritance.
-
-### Zero-Dependency Report Exports (`src/utils/exporters.ts`)
-
-| Format | Extension / Method | Highlights |
-| --- | --- | --- |
-| **Markdown** | `.md` | Ready for Jira / GitHub Issues; escapes `\|` and line breaks so tables never break; appends consolidated `public/_headers` remediation when applicable. |
-| **JSON** | `.json` | Pretty-printed (2 spaces) typed `AuditReport`, zero PII. |
-| **CSV** | `.csv` | Excel-compatible UTF-8 BOM (`\uFEFF`), RFC 4180 quoting, and mandatory **CWE-1236 CSV Formula Injection** neutralization on every cell. |
-| **PDF** | `window.print()` + `@media print` | High-contrast light print layout hiding form/controls, auto-expanding collapsed values, and preventing mid-card page splits (`break-inside: avoid`). |
+| **Abuse & Denial of Service (DoS)** | Automated bots spamming `/api/audit`, repeated scans against the same target, oversized payloads, slowloris upstreams, or giant response bodies. | **Layered Defense:** (1) Optional **Cloudflare Turnstile** (`src/worker/security/turnstile.ts`, 4000 ms timeout) blocks automated submissions with `403`; (2) **Cloudflare KV cache** (`AUDIT_CACHE`, 600 s TTL) absorbs repeat queries on the same domain without outbound fetches; (3) Free **Cloudflare WAF Rate Limiting** rule at the edge caps burst traffic per IP; (4) Strict 4000 ms `AbortController` timeouts (`504`), immediate `response.body?.cancel()`, and 512-char header truncation. |
+| **XSS & Clickjacking** | Injecting malicious scripts via crafted domain inputs, echoed remote HTTP headers/DNS TXT records, or framing the console on untrusted sites. | **Enforced:** React auto-escaping with zero `dangerouslySetInnerHTML`, control-character stripping on remote headers/TXT records, strict `Content-Security-Policy` on API (`default-src 'none'; frame-ancestors 'none'`) and Static Assets (`public/_headers`, allowing only `'self'` and `https://challenges.cloudflare.com` for Turnstile `script-src`/`frame-src`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and restrictive `Permissions-Policy`. |
+| **CSV Formula Injection (CWE-1236)** | Malicious remote HTTP headers or DNS TXT records starting with `=`, `+`, `-`, `@`, `\t`, `\r` (or leading spaces/control chars before them) executing spreadsheet commands when an exported `.csv` is opened in Excel or LibreOffice Calc. | **Enforced:** `src/utils/exporters.ts` (`neutralizeCsvFormula` + `escapeCsvCell`) prefixes any formula-triggering cell with `'`, applies RFC 4180 escaping, and prepends a UTF-8 BOM (`\uFEFF`). |
+| **PII & Target Indexing** | Logging client IP addresses, echoing `Set-Cookie` values, or building a public database of vulnerable third-party domains. | **Privacy & Ethics by Design:** `audit_telemetry` in Cloudflare D1 stores **only** numeric scores, letter grades, and boolean control flags — **never** audited domain names, IP addresses, cookies, or User-Agent strings. This prevents leaking which targets users evaluate and avoids creating an exploitable index of poorly configured websites. Turnstile verification intentionally omits `remoteip`. |
 
 ## API Endpoints
 
 | Method & Path | Payload | Description | Responses |
 | --- | --- | --- | --- |
-| `GET /api/health` | — | Service liveness check | `200` `{ "status": "ok", "service": "header-lens", "version": "0.3.0" }` |
-| `POST /api/validate` | `{ "domain": "example.com" }` | Validates and normalizes a public FQDN through the anti-SSRF filter | `200` `{ "valid": true, "domain": "example.com" }` · `400` `{ "valid": false, "code": "...", "error": "..." }` |
-| `POST /api/audit` | `{ "target": "example.com" }` | Runs parallel HTTP header inspection and Cloudflare DoH DNS posture audit with deterministic 0–100 scoring | `200` `AuditReport` · `400` invalid input or SSRF / redirect block · `502` upstream unreachable / redirect loop · `504` upstream timeout (> 4000 ms) |
+| `GET /api/health` | — | Liveness check + active runtime capabilities (never exposes secrets) | `200` `{ status: "ok", service: "header-lens", version: "1.0.0", capabilities: { cache, telemetry, turnstile }, turnstileSiteKey }` |
+| `GET /api/stats` | — | Anonymous aggregated community telemetry from D1 (graceful empty fallback if unbound) | `200` `{ enabled, totalAudits, averageScore, gradeDistribution, controlAdoption }` |
+| `POST /api/validate` | `{ "domain": "example.com" }` | Validates and normalizes a public FQDN through the anti-SSRF filter | `200` `{ valid: true, domain }` · `400` `{ valid: false, code, error }` |
+| `POST /api/audit` | `{ "target": "example.com", "turnstileToken"?: "..." }` | Runs Turnstile verification (when configured), checks KV cache (`audit:v1:<domain>`), runs parallel HTTP + DoH audit, records anonymous D1 telemetry on live scans | `200` `AuditReport` (with `cache` metadata) · `400` invalid/SSRF · `403` Turnstile required/failed · `502` upstream error / redirect loop · `504` timeout (> 4000 ms) |
+
+## Remediation & Export Features
+
+### Copyable Remediation Engine (`src/utils/remediation.ts`)
+
+- **Per-Finding Guidance (`Cómo remediar`):** Every `fail` or `warn` finding includes ready-to-copy snippets across **Cloudflare (`public/_headers` / DNS)**, **Hono (Worker middleware)**, and **Nginx**.
+- **Consolidated `public/_headers` Block:** One-click copyable Cloudflare `_headers` block combining only the missing or weak HTTP headers detected for the audited domain.
+- **Mobile & Subdomain UX:** Long `observed` values (> 160 chars) collapse cleanly on screen with expand/copy controls, and subdomains or shared platforms (`*.workers.dev`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`, `*.github.io`, etc.) show a contextual DNS inheritance notice.
+
+### Zero-Dependency Report Exports (`src/utils/exporters.ts`)
+
+| Format | Extension / Method | Highlights |
+| --- | --- | --- |
+| **Markdown** | `.md` | Jira/GitHub Issues ready; escapes `\|` and line breaks; appends consolidated `public/_headers` remediation when applicable. |
+| **JSON** | `.json` | Pretty-printed (2 spaces) typed `AuditReport`, zero PII. |
+| **CSV** | `.csv` | Excel-compatible UTF-8 BOM (`\uFEFF`), RFC 4180 quoting, and mandatory **CWE-1236 CSV Formula Injection** neutralization. |
+| **PDF** | `window.print()` + `@media print` | High-contrast light print layout hiding form/controls, auto-expanding collapsed values, and preventing mid-card page splits (`break-inside: avoid`). |
 
 ## Deterministic Scoring Model (0–100)
 
@@ -109,12 +116,57 @@ The overall score combines **65 points for HTTP posture** and **35 points for DN
 | 40 – 59 | `D` |
 | 0 – 39 | `F` |
 
+## Aprovisionamiento en Cloudflare (KV, D1, Turnstile y WAF)
+
+Todos los bindings de la plataforma son **opcionales** y degradan con seguridad cuando no existen (por ejemplo en CI, desarrollo local o Cloudflare Preview URLs). Para activar el stack completo en producción:
+
+### 1. Crear el namespace de caché en Cloudflare KV (`AUDIT_CACHE`)
+
+```bash
+npx wrangler kv namespace create AUDIT_CACHE
+```
+
+Copia el `id` devuelto y descomenta el bloque `kv_namespaces` en `wrangler.jsonc` (o enlázalo desde **Workers & Pages → header-lens → Settings → Bindings** con el nombre exacto `AUDIT_CACHE`).
+
+### 2. Crear la base de datos anónima en Cloudflare D1 (`AUDIT_DB`) y aplicar la migración
+
+```bash
+# Crear la base de datos D1
+npx wrangler d1 create header-lens-telemetry
+
+# Aplicar la migración inicial (migrations/0001_initial_telemetry.sql) en producción
+npx wrangler d1 migrations apply header-lens-telemetry --remote
+```
+
+Descomenta el bloque `d1_databases` en `wrangler.jsonc` con tu `database_id` real (o enlázalo desde el dashboard de Cloudflare con el nombre exacto `AUDIT_DB`).
+
+### 3. Configurar Cloudflare Turnstile (`TURNSTILE_SITE_KEY` y `TURNSTILE_SECRET_KEY`)
+
+1. Crea un widget en **Cloudflare Dashboard → Turnstile → Add widget** (modo *Managed*, agregando tu dominio de producción y opcionalmente `*.workers.dev`).
+2. Configura la clave pública en `wrangler.jsonc` (`vars.TURNSTILE_SITE_KEY`) o en **Settings → Variables and Secrets** como variable de texto plano:
+   - Nombre exacto: `TURNSTILE_SITE_KEY`
+3. Guarda la clave secreta como secreto cifrado del Worker:
+   ```bash
+   npx wrangler secret put TURNSTILE_SECRET_KEY
+   ```
+   - Nombre exacto: `TURNSTILE_SECRET_KEY`
+
+> Turnstile se activa automáticamente en backend y frontend **únicamente cuando ambas variables están presentes**. La CSP de `public/_headers` ya autoriza estrictamente `https://challenges.cloudflare.com` en `script-src` y `frame-src`.
+
+### 4. Regla gratuita de Rate Limiting en Cloudflare WAF (recomendado con dominio personalizado)
+
+En **Cloudflare Dashboard → Security → WAF → Rate limiting rules → Create rule**:
+- **Expression:** `(http.request.uri.path eq "/api/audit" and http.request.method eq "POST")`
+- **Characteristics:** `IP`
+- **Requests:** `20` requests per `1 minute`
+- **Action:** `Block` (o `Managed Challenge`) durante `60` segundos.
+
 ## Tech Stack
 
 - **Frontend:** Vite, React 19, strict TypeScript (no `any`), Tailwind CSS v4, Lucide icons
 - **Edge API:** Hono running on Cloudflare Workers (`src/worker/index.ts`)
-- **Validation & Testing:** Zod + Vitest
-- **Hosting & Config:** Cloudflare Workers Static Assets (`wrangler.jsonc`) — zero Cloudflare bindings in Phases 1–3
+- **Edge Platform (Optional):** Cloudflare KV (`AUDIT_CACHE`), Cloudflare D1 (`AUDIT_DB`), Cloudflare Turnstile, Cloudflare WAF
+- **Validation & Testing:** Zod + Vitest (zero runtime bloat)
 - **CI:** GitHub Actions (`.github/workflows/ci.yml`) running `typecheck`, `test`, `build`, and `npm audit --audit-level=high`
 
 ## Local Development

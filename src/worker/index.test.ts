@@ -1,12 +1,108 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AuditReport } from "../shared/auditTypes";
+import type {
+  AuditReport,
+  HealthResponse,
+  TelemetryStatsResponse,
+} from "../shared/auditTypes";
+import type { Env } from "./env";
 import { app } from "./index";
 import { SECURITY_HEADERS } from "./middleware/securityHeaders";
+import { TURNSTILE_VERIFY_URL } from "./security/turnstile";
+import { AUDIT_CACHE_TTL_SECONDS, getAuditCacheKey } from "./storage/auditCache";
 
 function assertSecurityHeaders(res: Response): void {
   for (const [header, expected] of Object.entries(SECURITY_HEADERS)) {
     expect(res.headers.get(header)).toBe(expected);
   }
+}
+
+function createHardenedAuditFetch(): typeof fetch {
+  return vi.fn(async (input) => {
+    const url = typeof input === "string" ? input : input.toString();
+
+    if (url === TURNSTILE_VERIFY_URL) {
+      return new Response(JSON.stringify({ success: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url === "http://example.com/") {
+      return new Response(null, {
+        status: 301,
+        headers: { Location: "https://example.com/" },
+      });
+    }
+
+    if (url === "https://example.com/") {
+      const headers = new Headers({
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+        "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "strict-origin-when-cross-origin",
+        "Permissions-Policy": "geolocation=()",
+      });
+      headers.append(
+        "Set-Cookie",
+        "auth_cookie_secret=NEVER_ECHO_THIS_TOKEN_12345; Secure; HttpOnly; SameSite=Strict",
+      );
+      return new Response(null, { status: 200, headers });
+    }
+
+    if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
+      const parsed = new URL(url);
+      const name = parsed.searchParams.get("name");
+      const type = parsed.searchParams.get("type");
+
+      if (name === "example.com" && type === "TXT") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            AD: true,
+            Answer: [
+              { name: "example.com.", type: 16, data: '"v=spf1 -all"' },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/dns-json" } },
+        );
+      }
+      if (name === "_dmarc.example.com" && type === "TXT") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            AD: true,
+            Answer: [
+              {
+                name: "_dmarc.example.com.",
+                type: 16,
+                data: '"v=DMARC1; p=reject"',
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/dns-json" } },
+        );
+      }
+      if (name === "example.com" && type === "CAA") {
+        return new Response(
+          JSON.stringify({
+            Status: 0,
+            AD: true,
+            Answer: [
+              {
+                name: "example.com.",
+                type: 257,
+                data: '0 issue "letsencrypt.org"',
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/dns-json" } },
+        );
+      }
+    }
+
+    throw new Error(`Unexpected URL in test: ${url}`);
+  });
 }
 
 afterEach(() => {
@@ -15,17 +111,63 @@ afterEach(() => {
 });
 
 describe("header-lens Edge API", () => {
-  it("GET /api/health returns service status, version 0.3.0, and defensive headers", async () => {
+  it("GET /api/health returns v1.0.0 with degraded capabilities when no bindings exist", async () => {
     const res = await app.request("/api/health");
     expect(res.status).toBe(200);
     assertSecurityHeaders(res);
 
-    const body: unknown = await res.json();
+    const body = (await res.json()) as HealthResponse;
     expect(body).toEqual({
       status: "ok",
       service: "header-lens",
-      version: "0.3.0",
+      version: "1.0.0",
+      capabilities: {
+        cache: false,
+        telemetry: false,
+        turnstile: false,
+      },
+      turnstileSiteKey: null,
     });
+  });
+
+  it("GET /api/health reports active capabilities and exposes only site key (never secret key)", async () => {
+    const env: Env = {
+      AUDIT_CACHE: {} as unknown as KVNamespace,
+      AUDIT_DB: {} as unknown as D1Database,
+      TURNSTILE_SITE_KEY: "0x4AAAAAAA_PUBLIC_SITE_KEY",
+      TURNSTILE_SECRET_KEY: "0x4AAAAAAA_SUPER_SECRET_KEY",
+    };
+
+    const res = await app.request("/api/health", {}, env);
+    expect(res.status).toBe(200);
+    assertSecurityHeaders(res);
+
+    const raw = await res.text();
+    expect(raw).not.toContain("0x4AAAAAAA_SUPER_SECRET_KEY");
+
+    const body = JSON.parse(raw) as HealthResponse;
+    expect(body).toEqual({
+      status: "ok",
+      service: "header-lens",
+      version: "1.0.0",
+      capabilities: {
+        cache: true,
+        telemetry: true,
+        turnstile: true,
+      },
+      turnstileSiteKey: "0x4AAAAAAA_PUBLIC_SITE_KEY",
+    });
+  });
+
+  it("GET /api/stats degrades gracefully when D1 is unbound", async () => {
+    const res = await app.request("/api/stats");
+    expect(res.status).toBe(200);
+    assertSecurityHeaders(res);
+
+    const body = (await res.json()) as TelemetryStatsResponse;
+    expect(body.enabled).toBe(false);
+    expect(body.totalAudits).toBe(0);
+    expect(body.averageScore).toBeNull();
   });
 
   it("POST /api/validate returns normalized domain for valid input", async () => {
@@ -84,87 +226,7 @@ describe("header-lens Edge API", () => {
   });
 
   it("POST /api/audit returns full HTTP + DNS report without leaking Set-Cookie secrets", async () => {
-    const mockFetch: typeof fetch = vi.fn(async (input) => {
-      const url = typeof input === "string" ? input : input.toString();
-
-      if (url === "http://example.com/") {
-        return new Response(null, {
-          status: 301,
-          headers: { Location: "https://example.com/" },
-        });
-      }
-
-      if (url === "https://example.com/") {
-        const headers = new Headers({
-          "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
-          "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
-          "X-Content-Type-Options": "nosniff",
-          "X-Frame-Options": "DENY",
-          "Referrer-Policy": "strict-origin-when-cross-origin",
-          "Permissions-Policy": "geolocation=()",
-        });
-        headers.append(
-          "Set-Cookie",
-          "auth_cookie_secret=NEVER_ECHO_THIS_TOKEN_12345; Secure; HttpOnly; SameSite=Strict",
-        );
-        return new Response(null, { status: 200, headers });
-      }
-
-      if (url.startsWith("https://cloudflare-dns.com/dns-query")) {
-        const parsed = new URL(url);
-        const name = parsed.searchParams.get("name");
-        const type = parsed.searchParams.get("type");
-
-        if (name === "example.com" && type === "TXT") {
-          return new Response(
-            JSON.stringify({
-              Status: 0,
-              AD: true,
-              Answer: [
-                { name: "example.com.", type: 16, data: '"v=spf1 -all"' },
-              ],
-            }),
-            { status: 200, headers: { "Content-Type": "application/dns-json" } },
-          );
-        }
-        if (name === "_dmarc.example.com" && type === "TXT") {
-          return new Response(
-            JSON.stringify({
-              Status: 0,
-              AD: true,
-              Answer: [
-                {
-                  name: "_dmarc.example.com.",
-                  type: 16,
-                  data: '"v=DMARC1; p=reject"',
-                },
-              ],
-            }),
-            { status: 200, headers: { "Content-Type": "application/dns-json" } },
-          );
-        }
-        if (name === "example.com" && type === "CAA") {
-          return new Response(
-            JSON.stringify({
-              Status: 0,
-              AD: true,
-              Answer: [
-                {
-                  name: "example.com.",
-                  type: 257,
-                  data: '0 issue "letsencrypt.org"',
-                },
-              ],
-            }),
-            { status: 200, headers: { "Content-Type": "application/dns-json" } },
-          );
-        }
-      }
-
-      throw new Error(`Unexpected URL in test: ${url}`);
-    });
-
-    vi.stubGlobal("fetch", mockFetch);
+    vi.stubGlobal("fetch", createHardenedAuditFetch());
 
     const res = await app.request("/api/audit", {
       method: "POST",
@@ -185,7 +247,147 @@ describe("header-lens Edge API", () => {
     expect(report.grade).toBe("A+");
     expect(report.categories.http.score).toBe(65);
     expect(report.categories.dns.score).toBe(35);
-    expect(report.durationMs).toBeGreaterThanOrEqual(0);
+    expect(report.cache).toEqual({
+      hit: false,
+      ttlSeconds: AUDIT_CACHE_TTL_SECONDS,
+      cachedAt: null,
+    });
+  });
+
+  it("POST /api/audit caches live scan in KV, records telemetry in D1 only on live miss, and serves subsequent hits without external fetch", async () => {
+    const kvStore = new Map<string, string>();
+    const kvPutSpy = vi.fn(async (key: string, value: string) => {
+      kvStore.set(key, value);
+    });
+    const kvGetSpy = vi.fn(async (key: string) => kvStore.get(key) ?? null);
+    const d1RunSpy = vi.fn(async () => ({ success: true }));
+
+    const env: Env = {
+      AUDIT_CACHE: {
+        get: kvGetSpy,
+        put: kvPutSpy,
+      } as unknown as KVNamespace,
+      AUDIT_DB: {
+        prepare: vi.fn(() => ({
+          bind: vi.fn(() => ({ run: d1RunSpy })),
+        })),
+      } as unknown as D1Database,
+    };
+
+    const mockFetch = createHardenedAuditFetch();
+    vi.stubGlobal("fetch", mockFetch);
+
+    // First call: live scan (cache miss) -> writes KV + records D1
+    const first = await app.request(
+      "/api/audit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "example.com" }),
+      },
+      env,
+    );
+    expect(first.status).toBe(200);
+    const firstReport = (await first.json()) as AuditReport;
+    expect(firstReport.cache?.hit).toBe(false);
+    expect(kvPutSpy).toHaveBeenCalledTimes(1);
+    expect(kvStore.has(getAuditCacheKey("example.com"))).toBe(true);
+    expect(d1RunSpy).toHaveBeenCalledTimes(1);
+
+    // Second call: KV hit -> ZERO outbound fetch and ZERO additional D1 insert
+    const secondFetchSpy = vi.fn();
+    vi.stubGlobal("fetch", secondFetchSpy);
+
+    const second = await app.request(
+      "/api/audit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "HTTPS://EXAMPLE.COM/" }),
+      },
+      env,
+    );
+    expect(second.status).toBe(200);
+    assertSecurityHeaders(second);
+
+    const secondReport = (await second.json()) as AuditReport;
+    expect(secondReport.cache?.hit).toBe(true);
+    expect(secondReport.cache?.ttlSeconds).toBe(600);
+    expect(secondReport.cache?.cachedAt).not.toBeNull();
+    expect(secondFetchSpy).not.toHaveBeenCalled();
+    expect(d1RunSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("POST /api/audit enforces Turnstile (403 on missing/rejected, 200 on valid) when configured", async () => {
+    const env: Env = {
+      TURNSTILE_SITE_KEY: "0x4AAAAAAA_SITE",
+      TURNSTILE_SECRET_KEY: "0x4AAAAAAA_SECRET",
+    };
+
+    // Missing token -> 403 TURNSTILE_REQUIRED
+    const missingToken = await app.request(
+      "/api/audit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ target: "example.com" }),
+      },
+      env,
+    );
+    expect(missingToken.status).toBe(403);
+    assertSecurityHeaders(missingToken);
+    expect(await missingToken.json()).toMatchObject({
+      code: "TURNSTILE_REQUIRED",
+    });
+
+    // Rejected token -> 403 TURNSTILE_VERIFICATION_FAILED
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        return new Response(JSON.stringify({ success: false }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+
+    const rejectedToken = await app.request(
+      "/api/audit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: "example.com",
+          turnstileToken: "bad-token",
+        }),
+      },
+      env,
+    );
+    expect(rejectedToken.status).toBe(403);
+    assertSecurityHeaders(rejectedToken);
+    expect(await rejectedToken.json()).toMatchObject({
+      code: "TURNSTILE_VERIFICATION_FAILED",
+    });
+
+    // Valid token -> 200 full report
+    vi.stubGlobal("fetch", createHardenedAuditFetch());
+
+    const validToken = await app.request(
+      "/api/audit",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: "example.com",
+          turnstileToken: "good-token",
+        }),
+      },
+      env,
+    );
+    expect(validToken.status).toBe(200);
+    assertSecurityHeaders(validToken);
+    const validReport = (await validToken.json()) as AuditReport;
+    expect(validReport.score).toBe(100);
   });
 
   it("POST /api/audit rejects SSRF input with 400 before making any outbound fetch", async () => {

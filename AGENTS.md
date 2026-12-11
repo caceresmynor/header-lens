@@ -40,10 +40,14 @@ This file defines mandatory engineering, security, and workflow rules for AI age
 ## 5. Cloudflare Bindings Governance
 
 - **Never introduce Cloudflare bindings** (KV, D1, R2, Queues, Durable Objects, Rate Limiting, Secrets, Service Bindings, AI, etc.) silently.
-- Before adding any binding:
+- Before adding any new binding:
   1. Document its exact purpose, data retention/zero-PII impact, and failure mode in `README.md` (including the Architecture and Threat Model sections) and `AGENTS.md`.
-  2. Declare it explicitly in `wrangler.jsonc` and in a typed `Env` interface inside `src/worker/`.
-  3. Ensure local development and tests work deterministically without requiring production secrets.
+  2. Declare it explicitly in `wrangler.jsonc` (or as documented commented templates when optional) and in the typed `Env` interface inside `src/worker/env.ts`.
+  3. Ensure local development, previews, and tests work deterministically without requiring production IDs or secrets.
+- **Approved Optional Bindings (`v1.0.0`, `src/worker/env.ts`)**:
+  - `AUDIT_CACHE` (`KVNamespace`): caches public audit reports under `audit:v1:<normalizedDomain>` with fixed 600s TTL (zero PII, zero cookie values). Failure/corruption degrades silently to live scan.
+  - `AUDIT_DB` (`D1Database`): stores strictly anonymous aggregate scores and control flags in `audit_telemetry` (`migrations/0001_initial_telemetry.sql`) — **never** domain names, IP addresses, or User-Agent strings. Failure/unmigrated DB degrades silently.
+  - `TURNSTILE_SITE_KEY` & `TURNSTILE_SECRET_KEY` (`string`): enables Cloudflare Turnstile anti-bot verification on `POST /api/audit` only when **both** are set (never sends client IP to `siteverify`; never exposes secret key). Absent keys degrade cleanly to open dev/preview mode.
 
 ## 6. Git Workflow & Quality Gates
 
