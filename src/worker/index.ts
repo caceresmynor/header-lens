@@ -7,7 +7,7 @@ import { securityHeadersMiddleware } from "./middleware/securityHeaders";
 import { validateDomain } from "./security/domainValidator";
 
 export const SERVICE_NAME = "header-lens";
-export const SERVICE_VERSION = "0.2.0";
+export const SERVICE_VERSION = "0.3.0";
 
 const validateRequestSchema = z.object({
   domain: z.string(),

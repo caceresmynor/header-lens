@@ -1,5 +1,22 @@
-import { ArrowRight, Clock, Globe, Route } from "lucide-react";
+import {
+  ArrowRight,
+  Clock,
+  Download,
+  FileCode2,
+  FileSpreadsheet,
+  FileText,
+  Globe,
+  Printer,
+  Route,
+} from "lucide-react";
 import type { AuditGrade, AuditReport } from "../shared/auditTypes";
+import {
+  buildExportFilename,
+  downloadTextFile,
+  exportReportToCsv,
+  exportReportToJson,
+  exportReportToMarkdown,
+} from "../utils/exporters";
 
 interface ScoreSummaryCardProps {
   readonly report: AuditReport;
@@ -9,15 +26,15 @@ function getGradeStyles(grade: AuditGrade): string {
   switch (grade) {
     case "A+":
     case "A":
-      return "border-emerald-500/30 bg-emerald-950/40 text-emerald-300";
+      return "border-emerald-500/30 bg-emerald-950/40 text-emerald-300 print-badge-pass";
     case "B":
-      return "border-teal-500/30 bg-teal-950/40 text-teal-300";
+      return "border-teal-500/30 bg-teal-950/40 text-teal-300 print-badge-pass";
     case "C":
-      return "border-amber-500/30 bg-amber-950/40 text-amber-300";
+      return "border-amber-500/30 bg-amber-950/40 text-amber-300 print-badge-warn";
     case "D":
-      return "border-orange-500/30 bg-orange-950/40 text-orange-300";
+      return "border-orange-500/30 bg-orange-950/40 text-orange-300 print-badge-warn";
     case "F":
-      return "border-rose-500/30 bg-rose-950/40 text-rose-300";
+      return "border-rose-500/30 bg-rose-950/40 text-rose-300 print-badge-fail";
   }
 }
 
@@ -38,30 +55,63 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
       ? report.categories.dns.score / report.categories.dns.maxScore
       : 0;
 
+  function handleExportMarkdown(): void {
+    const content = exportReportToMarkdown(report);
+    const filename = buildExportFilename(report.domain, "md", report.auditedAt);
+    downloadTextFile(filename, content, "text/markdown;charset=utf-8");
+  }
+
+  function handleExportJson(): void {
+    const content = exportReportToJson(report);
+    const filename = buildExportFilename(
+      report.domain,
+      "json",
+      report.auditedAt,
+    );
+    downloadTextFile(filename, content, "application/json;charset=utf-8");
+  }
+
+  function handleExportCsv(): void {
+    const content = exportReportToCsv(report);
+    const filename = buildExportFilename(
+      report.domain,
+      "csv",
+      report.auditedAt,
+    );
+    downloadTextFile(filename, content, "text/csv;charset=utf-8");
+  }
+
+  function handleExportPdf(): void {
+    window.print();
+  }
+
   return (
     <section
       id="audit-summary"
       aria-label="Resumen de auditoría"
-      className="rounded-lg border border-white/[0.09] bg-[#13161b] p-5 shadow-xl shadow-black/25 sm:p-6"
+      className="print-surface print-avoid-break rounded-lg border border-white/[0.09] bg-[#13161b] p-5 shadow-xl shadow-black/25 sm:p-6"
     >
       <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
-            <Globe className="h-4 w-4 shrink-0 text-[#8b94a3]" aria-hidden="true" />
-            <h2 className="break-all font-mono text-lg font-semibold tracking-tight text-[#f3f6fa] sm:text-xl">
+            <Globe
+              className="h-4 w-4 shrink-0 text-[#8b94a3] print-text-muted"
+              aria-hidden="true"
+            />
+            <h2 className="print-text-primary break-all font-mono text-lg font-semibold tracking-tight text-[#f3f6fa] sm:text-xl">
               {report.domain}
             </h2>
-            <span className="rounded border border-white/10 bg-[#1a1f27] px-2 py-0.5 font-mono text-[11px] text-[#b5becd]">
+            <span className="print-badge-info rounded border border-white/10 bg-[#1a1f27] px-2 py-0.5 font-mono text-[11px] text-[#b5becd]">
               HTTP {report.httpStatus}
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#8b94a3]">
+          <div className="print-text-muted flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#8b94a3]">
             <span className="inline-flex items-center gap-1.5 font-mono">
               <Clock className="h-3.5 w-3.5 text-[#6e7787]" aria-hidden="true" />
               {report.durationMs} ms
             </span>
-            <span className="break-all font-mono text-[#7c8594]">
+            <span className="break-all font-mono text-[#7c8594] print-text-muted">
               {report.finalUrl}
             </span>
           </div>
@@ -69,12 +119,15 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
 
         <div className="flex items-center gap-4 self-start sm:self-center">
           <div className="text-left sm:text-right">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-[#7c8594]">
+            <p className="print-text-muted text-[11px] font-medium uppercase tracking-wider text-[#7c8594]">
               Puntaje global
             </p>
-            <p className="font-mono text-2xl font-semibold tracking-tight text-[#f3f6fa]">
+            <p className="print-text-primary font-mono text-2xl font-semibold tracking-tight text-[#f3f6fa]">
               {report.score}
-              <span className="text-sm font-normal text-[#6e7787]"> / 100</span>
+              <span className="print-text-muted text-sm font-normal text-[#6e7787]">
+                {" "}
+                / 100
+              </span>
             </p>
           </div>
           <div
@@ -89,12 +142,15 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
       <div className="mt-5 grid grid-cols-1 gap-4 border-t border-white/[0.07] pt-5 sm:grid-cols-2">
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-[#c8d0dc]">Cabeceras HTTP</span>
-            <span className="font-mono text-[#9aa3b2]">
-              {report.categories.http.score} / {report.categories.http.maxScore} pts
+            <span className="print-text-primary font-medium text-[#c8d0dc]">
+              Cabeceras HTTP
+            </span>
+            <span className="print-text-muted font-mono text-[#9aa3b2]">
+              {report.categories.http.score} / {report.categories.http.maxScore}{" "}
+              pts
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07] print:bg-gray-200">
             <div
               className={`h-full rounded-full transition-all duration-300 ${getBarColor(httpRatio)}`}
               style={{ width: `${Math.round(httpRatio * 100)}%` }}
@@ -104,12 +160,15 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
 
         <div className="space-y-1.5">
           <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-[#c8d0dc]">Postura DNS</span>
-            <span className="font-mono text-[#9aa3b2]">
-              {report.categories.dns.score} / {report.categories.dns.maxScore} pts
+            <span className="print-text-primary font-medium text-[#c8d0dc]">
+              Postura DNS
+            </span>
+            <span className="print-text-muted font-mono text-[#9aa3b2]">
+              {report.categories.dns.score} / {report.categories.dns.maxScore}{" "}
+              pts
             </span>
           </div>
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07] print:bg-gray-200">
             <div
               className={`h-full rounded-full transition-all duration-300 ${getBarColor(dnsRatio)}`}
               style={{ width: `${Math.round(dnsRatio * 100)}%` }}
@@ -120,7 +179,7 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
 
       {report.redirectChain.length > 0 && (
         <div className="mt-5 border-t border-white/[0.07] pt-4">
-          <div className="mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7c8594]">
+          <div className="print-text-muted mb-2 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7c8594]">
             <Route className="h-3.5 w-3.5 text-[#6e7787]" aria-hidden="true" />
             <span>
               Cadena de redirecciones ({report.redirectChain.length}{" "}
@@ -139,15 +198,71 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
                     aria-hidden="true"
                   />
                 )}
-                <span className="inline-flex max-w-full items-center gap-1.5 rounded border border-white/[0.08] bg-[#0c0e11] px-2 py-1 text-[#c8d0dc]">
-                  <span className="shrink-0 text-emerald-400">{hop.status}</span>
-                  <span className="truncate">{hop.url}</span>
+                <span className="print-code-box inline-flex max-w-full items-center gap-1.5 rounded border border-white/[0.08] bg-[#0c0e11] px-2 py-1 text-[#c8d0dc]">
+                  <span className="shrink-0 text-emerald-400 print:text-emerald-700">
+                    {hop.status}
+                  </span>
+                  <span className="truncate print:whitespace-normal print:break-all">
+                    {hop.url}
+                  </span>
                 </span>
               </li>
             ))}
           </ol>
         </div>
       )}
+
+      <div className="no-print mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-4">
+        <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-[#7c8594]">
+          <Download className="h-3.5 w-3.5 text-[#6e7787]" aria-hidden="true" />
+          <span>Exportar reporte</span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            id="export-markdown"
+            type="button"
+            onClick={handleExportMarkdown}
+            className="inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2.5 py-1.5 font-mono text-xs text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+          >
+            <FileText className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+            <span>Markdown</span>
+          </button>
+
+          <button
+            id="export-json"
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2.5 py-1.5 font-mono text-xs text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+          >
+            <FileCode2 className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+            <span>JSON</span>
+          </button>
+
+          <button
+            id="export-csv"
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2.5 py-1.5 font-mono text-xs text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+          >
+            <FileSpreadsheet
+              className="h-3.5 w-3.5 text-[#8b94a3]"
+              aria-hidden="true"
+            />
+            <span>CSV</span>
+          </button>
+
+          <button
+            id="export-pdf"
+            type="button"
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2.5 py-1.5 font-mono text-xs text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+          >
+            <Printer className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+            <span>PDF</span>
+          </button>
+        </div>
+      </div>
     </section>
   );
 }

@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 describe("header-lens Edge API", () => {
-  it("GET /api/health returns service status, version 0.2.0, and defensive headers", async () => {
+  it("GET /api/health returns service status, version 0.3.0, and defensive headers", async () => {
     const res = await app.request("/api/health");
     expect(res.status).toBe(200);
     assertSecurityHeaders(res);
@@ -24,7 +24,7 @@ describe("header-lens Edge API", () => {
     expect(body).toEqual({
       status: "ok",
       service: "header-lens",
-      version: "0.2.0",
+      version: "0.3.0",
     });
   });
 

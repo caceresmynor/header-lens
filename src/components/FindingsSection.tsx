@@ -1,21 +1,40 @@
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  FileCode2,
+  Info,
+  Wrench,
+} from "lucide-react";
+import { useState } from "react";
 import type {
   AuditFinding,
   CategoryAuditResult,
   FindingStatus,
 } from "../shared/auditTypes";
+import {
+  getRemediationForFinding,
+  type RemediationPlatform,
+} from "../utils/remediation";
 
 interface FindingsSectionProps {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
+  readonly domain: string;
   readonly category: CategoryAuditResult;
+  readonly notice?: string | null;
+  readonly consolidatedHeaders?: string | null;
 }
 
+const OBSERVED_COLLAPSE_THRESHOLD = 160;
+
 const STATUS_BADGE_STYLES: Readonly<Record<FindingStatus, string>> = {
-  pass: "border-emerald-500/25 bg-emerald-950/40 text-emerald-300",
-  warn: "border-amber-500/25 bg-amber-950/40 text-amber-300",
-  fail: "border-rose-500/25 bg-rose-950/40 text-rose-300",
-  info: "border-white/10 bg-[#1a1f27] text-[#9aa3b2]",
+  pass: "border-emerald-500/25 bg-emerald-950/40 text-emerald-300 print-badge-pass",
+  warn: "border-amber-500/25 bg-amber-950/40 text-amber-300 print-badge-warn",
+  fail: "border-rose-500/25 bg-rose-950/40 text-rose-300 print-badge-fail",
+  info: "border-white/10 bg-[#1a1f27] text-[#9aa3b2] print-badge-info",
 };
 
 const STATUS_LABELS: Readonly<Record<FindingStatus, string>> = {
@@ -25,9 +44,162 @@ const STATUS_LABELS: Readonly<Record<FindingStatus, string>> = {
   info: "INFO",
 };
 
-function FindingRow({ finding }: { readonly finding: AuditFinding }) {
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below when Clipboard API is restricted
+  }
+
+  try {
+    const textarea = document.createElement("textarea");
+    textarea.value = text;
+    textarea.setAttribute("readonly", "");
+    textarea.style.position = "fixed";
+    textarea.style.opacity = "0";
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand("copy");
+    textarea.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+function CopyButton({
+  text,
+  label = "Copiar",
+  copiedLabel = "Copiado",
+  buttonId,
+}: {
+  readonly text: string;
+  readonly label?: string;
+  readonly copiedLabel?: string;
+  readonly buttonId?: string;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  async function handleCopy(): Promise<void> {
+    const success = await copyTextToClipboard(text);
+    if (success) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
+  }
+
   return (
-    <li className="space-y-2.5 p-4 sm:px-5 sm:py-4">
+    <button
+      id={buttonId}
+      type="button"
+      onClick={() => void handleCopy()}
+      className="no-print inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2 py-1 font-mono text-[11px] text-[#b5becd] transition-colors hover:border-white/20 hover:text-white"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+          <span className="text-emerald-300">{copiedLabel}</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3 text-[#8b94a3]" aria-hidden="true" />
+          <span>{label}</span>
+        </>
+      )}
+    </button>
+  );
+}
+
+function ObservedValueBox({
+  findingId,
+  observed,
+}: {
+  readonly findingId: string;
+  readonly observed: string;
+}) {
+  const isLong = observed.length > OBSERVED_COLLAPSE_THRESHOLD;
+  const [expanded, setExpanded] = useState(false);
+  const preview = isLong
+    ? `${observed.slice(0, OBSERVED_COLLAPSE_THRESHOLD)}…`
+    : observed;
+
+  return (
+    <div className="print-code-box rounded border border-white/[0.06] bg-[#0c0e11] px-3 py-2">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1">
+          {isLong && !expanded ? (
+            <>
+              <code className="block break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc] print:hidden">
+                {preview}
+              </code>
+              <code className="hidden break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc] print:block print-text-primary">
+                {observed}
+              </code>
+            </>
+          ) : (
+            <code className="print-text-primary block break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc]">
+              {observed}
+            </code>
+          )}
+        </div>
+
+        <div className="no-print shrink-0">
+          <CopyButton
+            text={observed}
+            buttonId={`copy-observed-${findingId}`}
+          />
+        </div>
+      </div>
+
+      {isLong && (
+        <div className="no-print mt-2 flex items-center border-t border-white/[0.05] pt-1.5">
+          <button
+            type="button"
+            onClick={() => setExpanded((current) => !current)}
+            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8b94a3] transition-colors hover:text-[#edf0f5]"
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="h-3 w-3" aria-hidden="true" />
+                <span>Ocultar</span>
+              </>
+            ) : (
+              <>
+                <ChevronDown className="h-3 w-3" aria-hidden="true" />
+                <span>Ver completo ({observed.length} chars)</span>
+              </>
+            )}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FindingRow({
+  finding,
+  domain,
+}: {
+  readonly finding: AuditFinding;
+  readonly domain: string;
+}) {
+  const remediation = getRemediationForFinding(finding, domain);
+  const [remediationOpen, setRemediationOpen] = useState(false);
+  const [selectedPlatform, setSelectedPlatform] =
+    useState<RemediationPlatform>(
+      remediation?.snippets[0]?.platform ?? "cloudflare",
+    );
+
+  const activeSnippet =
+    remediation?.snippets.find((item) => item.platform === selectedPlatform) ??
+    remediation?.snippets[0] ??
+    null;
+
+  return (
+    <li className="print-avoid-break space-y-2.5 p-4 sm:px-5 sm:py-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5">
           <span
@@ -35,27 +207,92 @@ function FindingRow({ finding }: { readonly finding: AuditFinding }) {
           >
             {STATUS_LABELS[finding.status]}
           </span>
-          <h3 className="text-sm font-medium text-[#edf0f5]">
+          <h3 className="print-text-primary text-sm font-medium text-[#edf0f5]">
             {finding.title}
           </h3>
         </div>
 
-        <span className="shrink-0 font-mono text-xs text-[#8b94a3]">
+        <span className="print-text-muted shrink-0 font-mono text-xs text-[#8b94a3]">
           {finding.maxPoints > 0
             ? `${finding.points}/${finding.maxPoints} pts`
             : "informativo"}
         </span>
       </div>
 
-      <p className="text-xs leading-relaxed text-[#9aa3b2]">
+      <p className="print-text-muted text-xs leading-relaxed text-[#9aa3b2]">
         {finding.summary}
       </p>
 
       {finding.observed !== null && (
-        <div className="rounded border border-white/[0.06] bg-[#0c0e11] px-3 py-2">
-          <code className="block break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc]">
-            {finding.observed}
-          </code>
+        <ObservedValueBox findingId={finding.id} observed={finding.observed} />
+      )}
+
+      {remediation !== null && activeSnippet !== null && (
+        <div className="no-print pt-1">
+          <button
+            id={`remediate-toggle-${finding.id}`}
+            type="button"
+            aria-expanded={remediationOpen}
+            onClick={() => setRemediationOpen((open) => !open)}
+            className="inline-flex items-center gap-1.5 rounded border border-white/[0.08] bg-[#171b22] px-2.5 py-1 text-xs font-medium text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+          >
+            <Wrench className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
+            <span>Cómo remediar</span>
+            {remediationOpen ? (
+              <ChevronUp className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+            )}
+          </button>
+
+          {remediationOpen && (
+            <div className="mt-2.5 space-y-3 rounded-md border border-white/[0.08] bg-[#0e1116] p-3.5">
+              <p className="text-xs leading-relaxed text-[#b5becd]">
+                {remediation.summary}
+              </p>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div
+                  role="tablist"
+                  aria-label={`Plataforma de remediación para ${finding.title}`}
+                  className="flex flex-wrap items-center gap-1"
+                >
+                  {remediation.snippets.map((snippet) => (
+                    <button
+                      key={snippet.platform}
+                      type="button"
+                      role="tab"
+                      aria-selected={activeSnippet.platform === snippet.platform}
+                      onClick={() => setSelectedPlatform(snippet.platform)}
+                      className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                        activeSnippet.platform === snippet.platform
+                          ? "bg-[#222833] text-[#f3f6fa]"
+                          : "text-[#8b94a3] hover:text-[#d7dce5]"
+                      }`}
+                    >
+                      {snippet.label}
+                    </button>
+                  ))}
+                </div>
+
+                <CopyButton
+                  text={activeSnippet.code}
+                  buttonId={`copy-remediation-${finding.id}`}
+                />
+              </div>
+
+              <div className="overflow-x-auto rounded border border-white/[0.06] bg-[#0a0c0f] p-3">
+                {activeSnippet.filename !== undefined && (
+                  <p className="mb-1.5 font-mono text-[10px] text-[#6e7787]">
+                    {activeSnippet.filename}
+                  </p>
+                )}
+                <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#d7dce5]">
+                  <code>{activeSnippet.code}</code>
+                </pre>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </li>
@@ -66,32 +303,93 @@ export function FindingsSection({
   id,
   title,
   subtitle,
+  domain,
   category,
+  notice,
+  consolidatedHeaders,
 }: FindingsSectionProps) {
+  const [headersPreviewOpen, setHeadersPreviewOpen] = useState(false);
+
   return (
     <section
       id={id}
       aria-labelledby={`${id}-heading`}
-      className="overflow-hidden rounded-lg border border-white/[0.09] bg-[#13161b]"
+      className="print-surface overflow-hidden rounded-lg border border-white/[0.09] bg-[#13161b]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#161a21] px-4 py-3.5 sm:px-5">
+      <div className="print-header-bar flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#161a21] px-4 py-3.5 sm:px-5">
         <div>
           <h2
             id={`${id}-heading`}
-            className="text-sm font-semibold tracking-tight text-[#f3f6fa]"
+            className="print-text-primary text-sm font-semibold tracking-tight text-[#f3f6fa]"
           >
             {title}
           </h2>
-          <p className="text-xs text-[#7c8594]">{subtitle}</p>
+          <p className="print-text-muted text-xs text-[#7c8594]">{subtitle}</p>
         </div>
-        <span className="rounded border border-white/10 bg-[#0c0e11] px-2.5 py-1 font-mono text-xs text-[#c8d0dc]">
+        <span className="print-badge-info rounded border border-white/10 bg-[#0c0e11] px-2.5 py-1 font-mono text-xs text-[#c8d0dc]">
           {category.score} / {category.maxScore} pts
         </span>
       </div>
 
-      <ul className="divide-y divide-white/[0.06]">
+      {notice !== undefined && notice !== null && (
+        <div className="print-code-box flex items-start gap-2.5 border-b border-white/[0.07] bg-[#11151c] px-4 py-3 text-xs text-[#9aa3b2] sm:px-5">
+          <Info
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b94a3]"
+            aria-hidden="true"
+          />
+          <p className="print-text-muted leading-relaxed">{notice}</p>
+        </div>
+      )}
+
+      {consolidatedHeaders !== undefined && consolidatedHeaders !== null && (
+        <div className="no-print border-b border-white/[0.07] bg-[#10141a] px-4 py-3 sm:px-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              id="toggle-consolidated-headers"
+              type="button"
+              aria-expanded={headersPreviewOpen}
+              onClick={() => setHeadersPreviewOpen((open) => !open)}
+              className="inline-flex items-center gap-2 text-xs font-medium text-[#d7dce5] transition-colors hover:text-white"
+            >
+              <FileCode2
+                className="h-3.5 w-3.5 text-emerald-400"
+                aria-hidden="true"
+              />
+              <span>
+                Bloque consolidado{" "}
+                <code className="font-mono text-emerald-300">
+                  public/_headers
+                </code>{" "}
+                (Cloudflare)
+              </span>
+              {headersPreviewOpen ? (
+                <ChevronUp className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+              )}
+            </button>
+
+            <CopyButton
+              text={consolidatedHeaders}
+              label="Copiar _headers"
+              copiedLabel="Copiado"
+              buttonId="copy-consolidated-headers"
+            />
+          </div>
+
+          {headersPreviewOpen && (
+            <div className="mt-2.5 overflow-x-auto rounded border border-white/[0.06] bg-[#0a0c0f] p-3">
+              <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#d7dce5]">
+                <code>{consolidatedHeaders}</code>
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+
+      <ul className="divide-y divide-white/[0.06] print:divide-gray-200">
         {category.findings.map((finding) => (
-          <FindingRow key={finding.id} finding={finding} />
+          <FindingRow key={finding.id} finding={finding} domain={domain} />
         ))}
       </ul>
     </section>
