@@ -20,6 +20,10 @@ import type {
   FindingStatus,
   RedirectHop,
 } from "./shared/auditTypes";
+import {
+  buildConsolidatedCloudflareHeaders,
+  getSubdomainDnsNotice,
+} from "./utils/remediation";
 
 interface HealthResponse {
   readonly status: string;
@@ -221,24 +225,27 @@ export default function App() {
   const isLoading = auditState.kind === "loading";
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0c0e11] text-[#edf0f5]">
-      <header className="border-b border-white/[0.08] bg-[#0f1216]/90">
+    <div className="min-h-screen flex flex-col bg-[#0c0e11] text-[#edf0f5] print:bg-white print:text-gray-900">
+      <header className="print-surface border-b border-white/[0.08] bg-[#0f1216]/90">
         <div className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-[#161a21]">
-              <Shield className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+            <div className="print-surface flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-[#161a21]">
+              <Shield
+                className="h-4 w-4 text-emerald-400 print:text-emerald-700"
+                aria-hidden="true"
+              />
             </div>
             <div className="flex items-baseline gap-2">
-              <span className="font-mono text-sm font-semibold tracking-tight text-[#edf0f5]">
+              <span className="print-text-primary font-mono text-sm font-semibold tracking-tight text-[#edf0f5]">
                 header-lens
               </span>
-              <span className="font-mono text-xs text-[#7c8594]">
-                v{apiHealth?.version ?? "0.2.0"}
+              <span className="print-text-muted font-mono text-xs text-[#7c8594]">
+                v{apiHealth?.version ?? "0.3.0"}
               </span>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 font-mono text-xs text-[#8b94a3]">
+          <div className="no-print flex items-center gap-2 font-mono text-xs text-[#8b94a3]">
             <span
               className={`h-2 w-2 rounded-full ${
                 apiHealth?.status === "ok" ? "bg-emerald-400" : "bg-[#555e6d]"
@@ -252,9 +259,12 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-12">
+      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-8 sm:px-6 sm:py-12 print:py-4">
         <div className="space-y-6">
-          <section aria-labelledby="console-heading" className="space-y-3">
+          <section
+            aria-labelledby="console-heading"
+            className="no-print space-y-3"
+          >
             <h1
               id="console-heading"
               className="text-2xl font-semibold tracking-tight text-[#f3f6fa] sm:text-3xl"
@@ -270,7 +280,7 @@ export default function App() {
 
           <section
             aria-label="Formulario de auditoría"
-            className="rounded-lg border border-white/[0.09] bg-[#13161b] p-4 shadow-xl shadow-black/25 sm:p-6"
+            className="no-print rounded-lg border border-white/[0.09] bg-[#13161b] p-4 shadow-xl shadow-black/25 sm:p-6"
           >
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <label
@@ -349,7 +359,8 @@ export default function App() {
                 <p>
                   Introduce un dominio público para evaluar 9 controles HTTP (65
                   pts) y 4 controles DNS vía DoH (35 pts). Se bloquean IPs
-                  literales, <code className="font-mono text-[#b5becd]">localhost</code>,
+                  literales,{" "}
+                  <code className="font-mono text-[#b5becd]">localhost</code>,
                   sufijos internos, puertos no estándar y redirecciones
                   inseguras.
                 </p>
@@ -439,7 +450,7 @@ export default function App() {
               <div
                 role="tablist"
                 aria-label="Filtrar categoría de hallazgos"
-                className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#13161b] p-1 sm:hidden"
+                className="no-print grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#13161b] p-1 sm:hidden"
               >
                 {(
                   [
@@ -472,21 +483,39 @@ export default function App() {
               </div>
 
               <div className="space-y-6">
-                <div className={activeTab === "dns" ? "hidden sm:block" : "block"}>
+                <div
+                  className={
+                    activeTab === "dns"
+                      ? "hidden sm:block print-show"
+                      : "block"
+                  }
+                >
                   <FindingsSection
                     id="http-findings"
                     title="Cabeceras HTTP"
                     subtitle="Redirección HTTPS, HSTS, CSP, cabeceras defensivas y banderas de cookies (sin valores)"
+                    domain={auditState.report.domain}
                     category={auditState.report.categories.http}
+                    consolidatedHeaders={buildConsolidatedCloudflareHeaders(
+                      auditState.report,
+                    )}
                   />
                 </div>
 
-                <div className={activeTab === "http" ? "hidden sm:block" : "block"}>
+                <div
+                  className={
+                    activeTab === "http"
+                      ? "hidden sm:block print-show"
+                      : "block"
+                  }
+                >
                   <FindingsSection
                     id="dns-findings"
                     title="Postura DNS"
                     subtitle="Consultas DNS-over-HTTPS para SPF, DMARC, CAA y validación DNSSEC"
+                    domain={auditState.report.domain}
                     category={auditState.report.categories.dns}
+                    notice={getSubdomainDnsNotice(auditState.report.domain)}
                   />
                 </div>
               </div>
@@ -495,24 +524,28 @@ export default function App() {
 
           <aside
             aria-label="Hoja de ruta"
-            className="flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#111419] px-4 py-3 text-xs text-[#7c8594]"
+            className="no-print flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#111419] px-4 py-3 text-xs text-[#7c8594]"
           >
             <Info
               className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6e7787]"
               aria-hidden="true"
             />
             <p className="leading-relaxed">
-              Ejecución sin estado en el edge. Los snippets de remediación,
-              exportación de reportes y caché KV/D1 llegarán en las Fases 3 y 4.
+              Ejecución sin estado en el edge. El caché KV, métricas anónimas en
+              D1 y protección Turnstile llegarán en la Fase 4.
             </p>
           </aside>
         </div>
       </main>
 
-      <footer className="border-t border-white/[0.06]">
+      <footer className="print-surface border-t border-white/[0.06]">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 py-5 text-xs text-[#6e7787] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span>Zero PII · Sin almacenamiento ni valores de cookies</span>
-          <span className="font-mono">Cloudflare Workers · Hono · DoH</span>
+          <span className="print-text-muted">
+            Zero PII · Sin almacenamiento ni valores de cookies
+          </span>
+          <span className="print-text-muted font-mono">
+            Cloudflare Workers · Hono · DoH
+          </span>
         </div>
       </footer>
     </div>
