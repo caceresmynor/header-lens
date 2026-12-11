@@ -26,6 +26,12 @@ export interface CategoryAuditResult {
   readonly findings: readonly AuditFinding[];
 }
 
+export interface AuditCacheMetadata {
+  readonly hit: boolean;
+  readonly ttlSeconds: number;
+  readonly cachedAt: string | null;
+}
+
 export interface AuditReport {
   readonly domain: string;
   readonly finalUrl: string;
@@ -39,9 +45,51 @@ export interface AuditReport {
     readonly http: CategoryAuditResult;
     readonly dns: CategoryAuditResult;
   };
+  readonly cache?: AuditCacheMetadata;
 }
 
 export interface AuditErrorPayload {
   readonly code: string;
   readonly error: string;
+}
+
+export interface RuntimeCapabilities {
+  readonly cache: boolean;
+  readonly telemetry: boolean;
+  readonly turnstile: boolean;
+}
+
+export interface HealthResponse {
+  readonly status: "ok";
+  readonly service: string;
+  readonly version: string;
+  readonly capabilities: RuntimeCapabilities;
+  readonly turnstileSiteKey: string | null;
+}
+
+export interface GradeDistribution {
+  readonly "A+": number;
+  readonly A: number;
+  readonly B: number;
+  readonly C: number;
+  readonly D: number;
+  readonly F: number;
+}
+
+export interface ControlAdoptionRates {
+  readonly httpsRedirect: number;
+  readonly hsts: number;
+  readonly csp: number;
+  readonly spf: number;
+  readonly dmarc: number;
+  readonly caa: number;
+  readonly dnssec: number;
+}
+
+export interface TelemetryStatsResponse {
+  readonly enabled: boolean;
+  readonly totalAudits: number;
+  readonly averageScore: number | null;
+  readonly gradeDistribution: GradeDistribution;
+  readonly controlAdoption: ControlAdoptionRates;
 }

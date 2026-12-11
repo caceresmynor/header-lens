@@ -1,35 +1,33 @@
 import {
   AlertTriangle,
   ArrowRight,
-  Info,
   Loader2,
   Lock,
   Shield,
   ShieldAlert,
   Terminal,
 } from "lucide-react";
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { FindingsSection } from "./components/FindingsSection";
 import { ScoreSummaryCard } from "./components/ScoreSummaryCard";
+import { TelemetryCard } from "./components/TelemetryCard";
+import { TurnstileWidget } from "./components/TurnstileWidget";
 import type {
+  AuditCacheMetadata,
   AuditErrorPayload,
   AuditFinding,
   AuditGrade,
   AuditReport,
   CategoryAuditResult,
   FindingStatus,
+  HealthResponse,
   RedirectHop,
+  TelemetryStatsResponse,
 } from "./shared/auditTypes";
 import {
   buildConsolidatedCloudflareHeaders,
   getSubdomainDnsNotice,
 } from "./utils/remediation";
-
-interface HealthResponse {
-  readonly status: string;
-  readonly service: string;
-  readonly version: string;
-}
 
 type AuditUiState =
   | { readonly kind: "idle" }
@@ -70,10 +68,43 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isHealthResponse(value: unknown): value is HealthResponse {
   if (!isRecord(value)) return false;
+  if (!isRecord(value.capabilities)) return false;
   return (
-    typeof value.status === "string" &&
+    value.status === "ok" &&
     typeof value.service === "string" &&
-    typeof value.version === "string"
+    typeof value.version === "string" &&
+    typeof value.capabilities.cache === "boolean" &&
+    typeof value.capabilities.telemetry === "boolean" &&
+    typeof value.capabilities.turnstile === "boolean" &&
+    (value.turnstileSiteKey === null ||
+      typeof value.turnstileSiteKey === "string")
+  );
+}
+
+function isTelemetryStatsResponse(
+  value: unknown,
+): value is TelemetryStatsResponse {
+  if (!isRecord(value)) return false;
+  if (!isRecord(value.gradeDistribution) || !isRecord(value.controlAdoption)) {
+    return false;
+  }
+  return (
+    typeof value.enabled === "boolean" &&
+    typeof value.totalAudits === "number" &&
+    (value.averageScore === null || typeof value.averageScore === "number") &&
+    typeof value.gradeDistribution["A+"] === "number" &&
+    typeof value.gradeDistribution.A === "number" &&
+    typeof value.gradeDistribution.B === "number" &&
+    typeof value.gradeDistribution.C === "number" &&
+    typeof value.gradeDistribution.D === "number" &&
+    typeof value.gradeDistribution.F === "number" &&
+    typeof value.controlAdoption.httpsRedirect === "number" &&
+    typeof value.controlAdoption.hsts === "number" &&
+    typeof value.controlAdoption.csp === "number" &&
+    typeof value.controlAdoption.spf === "number" &&
+    typeof value.controlAdoption.dmarc === "number" &&
+    typeof value.controlAdoption.caa === "number" &&
+    typeof value.controlAdoption.dnssec === "number"
   );
 }
 
@@ -85,6 +116,15 @@ function isAuditErrorPayload(value: unknown): value is AuditErrorPayload {
 function isRedirectHop(value: unknown): value is RedirectHop {
   if (!isRecord(value)) return false;
   return typeof value.url === "string" && typeof value.status === "number";
+}
+
+function isAuditCacheMetadata(value: unknown): value is AuditCacheMetadata {
+  if (!isRecord(value)) return false;
+  return (
+    typeof value.hit === "boolean" &&
+    typeof value.ttlSeconds === "number" &&
+    (value.cachedAt === null || typeof value.cachedAt === "string")
+  );
 }
 
 function isAuditFinding(value: unknown): value is AuditFinding {
@@ -115,6 +155,9 @@ function isCategoryResult(value: unknown): value is CategoryAuditResult {
 function isAuditReport(value: unknown): value is AuditReport {
   if (!isRecord(value)) return false;
   if (!isRecord(value.categories)) return false;
+  if (value.cache !== undefined && !isAuditCacheMetadata(value.cache)) {
+    return false;
+  }
   return (
     typeof value.domain === "string" &&
     typeof value.finalUrl === "string" &&
@@ -131,37 +174,94 @@ function isAuditReport(value: unknown): value is AuditReport {
   );
 }
 
+function formatCapabilitiesTooltip(health: HealthResponse | null): string {
+  if (health === null) {
+    return "Edge API standby";
+  }
+  const { cache, telemetry, turnstile } = health.capabilities;
+  return [
+    `KV Cache: ${cache ? "ON" : "OFF"}`,
+    `D1 Telemetry: ${telemetry ? "ON" : "OFF"}`,
+    `Turnstile: ${turnstile ? "ON" : "OFF"}`,
+  ].join(" · ");
+}
+
 export default function App() {
   const [targetInput, setTargetInput] = useState("");
   const [auditState, setAuditState] = useState<AuditUiState>({ kind: "idle" });
   const [activeTab, setActiveTab] = useState<MobileTab>("all");
   const [apiHealth, setApiHealth] = useState<HealthResponse | null>(null);
+  const [telemetryStats, setTelemetryStats] =
+    useState<TelemetryStatsResponse | null>(null);
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
+
+  const fetchStats = useCallback(async (signal?: AbortSignal): Promise<void> => {
+    try {
+      const response = await fetch("/api/stats", {
+        method: "GET",
+        signal,
+      });
+      if (!response.ok) return;
+      const data: unknown = await response.json();
+      if (isTelemetryStatsResponse(data)) {
+        setTelemetryStats(data);
+      }
+    } catch {
+      // Silent fallback when stats endpoint is unavailable
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
 
-    async function checkHealth(): Promise<void> {
+    async function bootstrap(): Promise<void> {
       try {
         const response = await fetch("/api/health", {
           method: "GET",
           signal: controller.signal,
         });
-        if (!response.ok) return;
-        const data: unknown = await response.json();
-        if (isHealthResponse(data)) {
-          setApiHealth(data);
+        if (response.ok) {
+          const data: unknown = await response.json();
+          if (isHealthResponse(data)) {
+            setApiHealth(data);
+          }
         }
       } catch {
         // Silent fallback when static frontend runs without worker proxy
       }
+
+      await fetchStats(controller.signal);
     }
 
-    void checkHealth();
+    void bootstrap();
     return () => controller.abort();
-  }, []);
+  }, [fetchStats]);
+
+  const turnstileActive =
+    apiHealth?.capabilities.turnstile === true &&
+    apiHealth.turnstileSiteKey !== null;
 
   async function runAudit(rawTarget: string): Promise<void> {
+    if (turnstileActive && turnstileToken === null) {
+      setAuditState({
+        kind: "blocked",
+        code: "TURNSTILE_REQUIRED",
+        message:
+          "Completa la verificación anti-bots (Turnstile) antes de iniciar la auditoría.",
+      });
+      return;
+    }
+
     setAuditState({ kind: "loading", target: rawTarget.trim() });
+
+    const requestBody: {
+      readonly target: string;
+      readonly turnstileToken?: string;
+    } =
+      turnstileActive && turnstileToken !== null
+        ? { target: rawTarget, turnstileToken }
+        : { target: rawTarget };
 
     try {
       const response = await fetch("/api/audit", {
@@ -169,7 +269,7 @@ export default function App() {
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ target: rawTarget }),
+        body: JSON.stringify(requestBody),
       });
 
       const payload: unknown = await response.json();
@@ -177,11 +277,14 @@ export default function App() {
       if (response.ok && isAuditReport(payload)) {
         setActiveTab("all");
         setAuditState({ kind: "report", report: payload });
+        if (payload.cache?.hit !== true) {
+          void fetchStats();
+        }
         return;
       }
 
       if (isAuditErrorPayload(payload)) {
-        if (response.status === 400) {
+        if (response.status === 400 || response.status === 403) {
           setAuditState({
             kind: "blocked",
             code: payload.code,
@@ -209,6 +312,10 @@ export default function App() {
         message:
           "No se pudo conectar con /api/audit. Verifica tu conexión o que el Worker esté activo.",
       });
+    } finally {
+      if (turnstileActive) {
+        setTurnstileResetSignal((count) => count + 1);
+      }
     }
   }
 
@@ -219,10 +326,14 @@ export default function App() {
 
   function handleSelectSample(value: string): void {
     setTargetInput(value);
+    if (turnstileActive && turnstileToken === null) {
+      return;
+    }
     void runAudit(value);
   }
 
   const isLoading = auditState.kind === "loading";
+  const capabilitiesTooltip = formatCapabilitiesTooltip(apiHealth);
 
   return (
     <div className="min-h-screen flex flex-col bg-[#0c0e11] text-[#edf0f5] print:bg-white print:text-gray-900">
@@ -240,12 +351,15 @@ export default function App() {
                 header-lens
               </span>
               <span className="print-text-muted font-mono text-xs text-[#7c8594]">
-                v{apiHealth?.version ?? "0.3.0"}
+                v{apiHealth?.version ?? "1.0.0"}
               </span>
             </div>
           </div>
 
-          <div className="no-print flex items-center gap-2 font-mono text-xs text-[#8b94a3]">
+          <div
+            title={capabilitiesTooltip}
+            className="no-print flex items-center gap-2 font-mono text-xs text-[#8b94a3]"
+          >
             <span
               className={`h-2 w-2 rounded-full ${
                 apiHealth?.status === "ok" ? "bg-emerald-400" : "bg-[#555e6d]"
@@ -317,12 +431,17 @@ export default function App() {
                 <button
                   id="audit-submit"
                   type="submit"
-                  disabled={isLoading}
+                  disabled={
+                    isLoading || (turnstileActive && turnstileToken === null)
+                  }
                   className="inline-flex items-center justify-center gap-2 rounded-md bg-emerald-500 px-5 py-2.5 text-sm font-medium text-[#08120e] transition-colors hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isLoading ? (
                     <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                      <Loader2
+                        className="h-4 w-4 animate-spin"
+                        aria-hidden="true"
+                      />
                       <span>Analizando</span>
                     </>
                   ) : (
@@ -333,6 +452,14 @@ export default function App() {
                   )}
                 </button>
               </div>
+
+              {turnstileActive && apiHealth.turnstileSiteKey !== null && (
+                <TurnstileWidget
+                  siteKey={apiHealth.turnstileSiteKey}
+                  resetSignal={turnstileResetSignal}
+                  onTokenChange={setTurnstileToken}
+                />
+              )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <span className="text-xs text-[#6e7787]">Pruebas rápidas:</span>
@@ -400,7 +527,9 @@ export default function App() {
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-medium text-rose-200">
-                        Objetivo bloqueado por la política anti-SSRF
+                        {auditState.code.startsWith("TURNSTILE_")
+                          ? "Verificación anti-bots requerida"
+                          : "Objetivo bloqueado por la política anti-SSRF"}
                       </p>
                       <span className="rounded bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] text-rose-300">
                         {auditState.code}
@@ -522,28 +651,20 @@ export default function App() {
             </div>
           )}
 
-          <aside
-            aria-label="Hoja de ruta"
-            className="no-print flex items-start gap-2.5 rounded-lg border border-white/[0.07] bg-[#111419] px-4 py-3 text-xs text-[#7c8594]"
-          >
-            <Info
-              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#6e7787]"
-              aria-hidden="true"
-            />
-            <p className="leading-relaxed">
-              Ejecución sin estado en el edge. El caché KV, métricas anónimas en
-              D1 y protección Turnstile llegarán en la Fase 4.
-            </p>
-          </aside>
+          <TelemetryCard stats={telemetryStats} />
         </div>
       </main>
 
       <footer className="print-surface border-t border-white/[0.06]">
         <div className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 py-5 text-xs text-[#6e7787] sm:flex-row sm:items-center sm:justify-between sm:px-6">
           <span className="print-text-muted">
-            Zero PII · Sin almacenamiento ni valores de cookies
+            header-lens v{apiHealth?.version ?? "1.0.0"} · Zero PII · Sin
+            almacenamiento de dominios ni cookies
           </span>
-          <span className="print-text-muted font-mono">
+          <span
+            title={capabilitiesTooltip}
+            className="print-text-muted font-mono"
+          >
             Cloudflare Workers · Hono · DoH
           </span>
         </div>

@@ -1,6 +1,6 @@
 {
   "name": "header-lens",
-  "version": "0.3.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "Edge-based HTTP security headers & DNS posture auditor built on Cloudflare Workers.",

@@ -1,12 +1,14 @@
 import {
   ArrowRight,
   Clock,
+  Database,
   Download,
   FileCode2,
   FileSpreadsheet,
   FileText,
   Globe,
   Printer,
+  Radio,
   Route,
 } from "lucide-react";
 import type { AuditGrade, AuditReport } from "../shared/auditTypes";
@@ -45,6 +47,13 @@ function getBarColor(ratio: number): string {
   return "bg-rose-400";
 }
 
+function formatCacheTimestamp(iso: string | null): string | null {
+  if (iso === null) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
 export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
   const httpRatio =
     report.categories.http.maxScore > 0
@@ -54,6 +63,9 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
     report.categories.dns.maxScore > 0
       ? report.categories.dns.score / report.categories.dns.maxScore
       : 0;
+
+  const isCacheHit = report.cache?.hit === true;
+  const cachedTimeLabel = formatCacheTimestamp(report.cache?.cachedAt ?? null);
 
   function handleExportMarkdown(): void {
     const content = exportReportToMarkdown(report);
@@ -106,11 +118,33 @@ export function ScoreSummaryCard({ report }: ScoreSummaryCardProps) {
             </span>
           </div>
 
-          <div className="print-text-muted flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#8b94a3]">
+          <div className="print-text-muted flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-[#8b94a3]">
             <span className="inline-flex items-center gap-1.5 font-mono">
               <Clock className="h-3.5 w-3.5 text-[#6e7787]" aria-hidden="true" />
               {report.durationMs} ms
             </span>
+
+            {isCacheHit ? (
+              <span
+                id="audit-cache-badge"
+                className="print-badge-pass inline-flex items-center gap-1 rounded border border-teal-500/25 bg-teal-950/35 px-2 py-0.5 font-mono text-[11px] text-teal-300"
+              >
+                <Database className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  Edge Cache · HIT
+                  {cachedTimeLabel !== null ? ` · ${cachedTimeLabel}` : ""}
+                </span>
+              </span>
+            ) : (
+              <span
+                id="audit-cache-badge"
+                className="print-badge-info inline-flex items-center gap-1 rounded border border-white/10 bg-[#181c23] px-2 py-0.5 font-mono text-[11px] text-[#9aa3b2]"
+              >
+                <Radio className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+                <span>Live Scan</span>
+              </span>
+            )}
+
             <span className="break-all font-mono text-[#7c8594] print-text-muted">
               {report.finalUrl}
             </span>
