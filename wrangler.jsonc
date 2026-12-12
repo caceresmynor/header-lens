@@ -10,31 +10,25 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
   },
-  "previews": {}
-
-  // Optional Phase 4 (v1.0.0) Edge Platform Bindings
-  // Left commented out in source so CI, local dev, and Cloudflare Previews
-  // deploy cleanly without fake IDs. See README.md ("Aprovisionamiento en Cloudflare")
-  // to provision and attach these resources in production:
-  //
-  // "kv_namespaces": [
-  //   {
-  //     "binding": "AUDIT_CACHE",
-  //     "id": "<YOUR_KV_NAMESPACE_ID>"
-  //   }
-  // ],
-  //
-  // "d1_databases": [
-  //   {
-  //     "binding": "AUDIT_DB",
-  //     "database_name": "header-lens-telemetry",
-  //     "database_id": "<YOUR_D1_DATABASE_ID>",
-  //     "migrations_dir": "migrations"
-  //   }
-  // ],
-  //
-  // "vars": {
-  //   "TURNSTILE_SITE_KEY": "<YOUR_TURNSTILE_SITE_KEY>"
-  // }
+  // Kept intentionally empty so PR Preview deployments do not write to
+  // production KV/D1 or require Turnstile challenges.
+  "previews": {},
+  "kv_namespaces": [
+    {
+      "binding": "AUDIT_CACHE",
+      "id": "02d9d57b0a874fb8a84704dac0e1f716"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "AUDIT_DB",
+      "database_name": "header-lens-telemetry",
+      "database_id": "1a839af1-c713-4351-8adb-f695de43a907",
+      "migrations_dir": "migrations"
+    }
+  ],
   // Set TURNSTILE_SECRET_KEY via: npx wrangler secret put TURNSTILE_SECRET_KEY
+  "vars": {
+    "TURNSTILE_SITE_KEY": "0x4AAAAAAGrykY0bejmnRqy0"
+  }
 }
