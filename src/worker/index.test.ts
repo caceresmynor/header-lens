@@ -111,7 +111,7 @@ afterEach(() => {
 });
 
 describe("header-lens Edge API", () => {
-  it("GET /api/health returns v1.0.0 with degraded capabilities when no bindings exist", async () => {
+  it("GET /api/health returns v1.1.0 with degraded capabilities when no bindings exist", async () => {
     const res = await app.request("/api/health");
     expect(res.status).toBe(200);
     assertSecurityHeaders(res);
@@ -120,7 +120,7 @@ describe("header-lens Edge API", () => {
     expect(body).toEqual({
       status: "ok",
       service: "header-lens",
-      version: "1.0.0",
+      version: "1.1.0",
       capabilities: {
         cache: false,
         telemetry: false,
@@ -149,7 +149,7 @@ describe("header-lens Edge API", () => {
     expect(body).toEqual({
       status: "ok",
       service: "header-lens",
-      version: "1.0.0",
+      version: "1.1.0",
       capabilities: {
         cache: true,
         telemetry: true,

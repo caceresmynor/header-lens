@@ -1,3 +1,4 @@
+import { getMessages, type Locale } from "../i18n";
 import type { AuditFinding, AuditReport } from "../shared/auditTypes";
 
 export type RemediationPlatform = "cloudflare" | "hono" | "nginx";
@@ -64,22 +65,27 @@ function sanitizeDomainForSnippet(domain: string): string {
  * hosting platform where apex DNS records (SPF/DMARC/CAA/DNSSEC) are typically
  * managed at the root domain or by the platform provider.
  */
-export function getSubdomainDnsNotice(domain: string): string | null {
+export function getSubdomainDnsNotice(
+  domain: string,
+  locale: Locale = "es",
+): string | null {
   const normalized = domain.trim().toLowerCase().replace(/\.$/, "");
   if (normalized.length === 0) {
     return null;
   }
 
+  const messages = getMessages(locale);
+
   const matchedPlatform = SHARED_PLATFORM_SUFFIXES.find((suffix) =>
     normalized.endsWith(suffix),
   );
   if (matchedPlatform !== undefined) {
-    return `Estás auditando un subdominio en plataforma compartida (*${matchedPlatform}). Los registros SPF, DMARC, CAA y DNSSEC suelen configurarse en el dominio raíz y pueden no ser controlables en este host.`;
+    return `${messages.subdomainNotice.sharedPlatformPrefix}${matchedPlatform}${messages.subdomainNotice.sharedPlatformSuffix}`;
   }
 
   const labels = normalized.split(".").filter((label) => label.length > 0);
   if (labels.length >= 3) {
-    return "Estás auditando un subdominio. Los registros SPF, DMARC, CAA y DNSSEC suelen heredarse o configurarse en el dominio raíz, por lo que pueden no requerirse directamente en este subdominio.";
+    return messages.subdomainNotice.genericSubdomain;
   }
 
   return null;
@@ -92,25 +98,27 @@ export function getSubdomainDnsNotice(domain: string): string | null {
 export function getRemediationForFinding(
   finding: AuditFinding,
   domain: string,
+  locale: Locale = "es",
 ): RemediationGuide | null {
   if (finding.status !== "fail" && finding.status !== "warn") {
     return null;
   }
 
   const safeDomain = sanitizeDomainForSnippet(domain);
+  const messages = getMessages(locale);
+  const comments = messages.remediationCodeComments;
 
   switch (finding.id) {
     case "http-redirect":
       return {
         findingId: finding.id,
-        summary:
-          "Redirige todo el tráfico HTTP (puerto 80) hacia HTTPS con código 301 permanente.",
+        summary: messages.findings["http-redirect"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
             label: "Cloudflare",
             filename: "Cloudflare Dashboard / Rules",
-            code: `# SSL/TLS -> Edge Certificates -> Always Use HTTPS: ON\n# Opcional (Redirect Rule): http://${safeDomain}/* -> https://${safeDomain}/$1 (301)`,
+            code: `# SSL/TLS -> Edge Certificates -> Always Use HTTPS: ON\n${comments.cloudflareHttpsOptional} http://${safeDomain}/* -> https://${safeDomain}/$1 (301)`,
           },
           {
             platform: "hono",
@@ -130,8 +138,7 @@ export function getRemediationForFinding(
     case "hsts":
       return {
         findingId: finding.id,
-        summary:
-          "Activa HSTS con al menos 180 días (recomendado 1 año: 31536000 s) e includeSubDomains.",
+        summary: messages.findings.hsts.remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -157,8 +164,7 @@ export function getRemediationForFinding(
     case "csp":
       return {
         findingId: finding.id,
-        summary:
-          "Define una Content-Security-Policy estricta sin 'unsafe-inline', 'unsafe-eval' ni comodines * en scripts.",
+        summary: messages.findings.csp.remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -184,8 +190,7 @@ export function getRemediationForFinding(
     case "x-content-type-options":
       return {
         findingId: finding.id,
-        summary:
-          "Evita el MIME-sniffing del navegador enviando X-Content-Type-Options: nosniff.",
+        summary: messages.findings["x-content-type-options"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -211,8 +216,7 @@ export function getRemediationForFinding(
     case "x-frame-options":
       return {
         findingId: finding.id,
-        summary:
-          "Bloquea incrustación en iframes de terceros con X-Frame-Options: DENY y CSP frame-ancestors 'none'.",
+        summary: messages.findings["x-frame-options"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -224,7 +228,7 @@ export function getRemediationForFinding(
             platform: "hono",
             label: "Hono (Worker)",
             filename: "src/worker/middleware/securityHeaders.ts",
-            code: `c.header("X-Frame-Options", "DENY");\n// Y en tu CSP incluye: frame-ancestors 'none'`,
+            code: `c.header("X-Frame-Options", "DENY");\n${comments.honoFrameAncestorsComment}`,
           },
           {
             platform: "nginx",
@@ -238,8 +242,7 @@ export function getRemediationForFinding(
     case "referrer-policy":
       return {
         findingId: finding.id,
-        summary:
-          "Limita la información enviada en la cabecera Referer al navegar hacia orígenes externos.",
+        summary: messages.findings["referrer-policy"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -265,8 +268,7 @@ export function getRemediationForFinding(
     case "permissions-policy":
       return {
         findingId: finding.id,
-        summary:
-          "Deshabilita APIs sensibles del navegador que tu aplicación no necesita.",
+        summary: messages.findings["permissions-policy"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -292,14 +294,13 @@ export function getRemediationForFinding(
     case "set-cookie":
       return {
         findingId: finding.id,
-        summary:
-          "Asegura todas las cookies con Secure, HttpOnly y SameSite=Lax (o Strict) para prevenir robo de sesión y CSRF.",
+        summary: messages.findings["set-cookie"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
             label: "Cloudflare (Worker)",
             filename: "src/worker/cookies.ts",
-            code: `// Usa prefijo __Host- para cookies críticas de sesión:\n// Set-Cookie: __Host-session=<token>; Path=/; Secure; HttpOnly; SameSite=Lax`,
+            code: `${comments.cookieHostPrefixComment}\n// Set-Cookie: __Host-session=<token>; Path=/; Secure; HttpOnly; SameSite=Lax`,
           },
           {
             platform: "hono",
@@ -319,8 +320,7 @@ export function getRemediationForFinding(
     case "server-exposure":
       return {
         findingId: finding.id,
-        summary:
-          "Oculta versiones de servidor y cabeceras X-Powered-By para reducir fingerprinting.",
+        summary: messages.findings["server-exposure"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -346,14 +346,13 @@ export function getRemediationForFinding(
     case "dns-spf":
       return {
         findingId: finding.id,
-        summary:
-          "Publica un único registro TXT SPF en el dominio raíz cerrando con -all (o incluye solo tus proveedores autorizados).",
+        summary: messages.findings["dns-spf"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
             label: "Cloudflare (DNS)",
             filename: `DNS TXT · ${safeDomain}`,
-            code: `; Si el dominio NO envía correo:\nType: TXT\nName: ${safeDomain}\nContent: v=spf1 -all\n\n; Si envía correo (ejemplo con proveedor autorizado):\n; Content: v=spf1 include:_spf.tu-proveedor.com -all`,
+            code: `${comments.spfNoMailComment}\nType: TXT\nName: ${safeDomain}\nContent: v=spf1 -all\n\n${comments.spfWithProviderComment}\n${comments.spfWithProviderContent}`,
           },
         ],
       };
@@ -361,8 +360,7 @@ export function getRemediationForFinding(
     case "dns-dmarc":
       return {
         findingId: finding.id,
-        summary:
-          "Configura un único registro TXT DMARC en _dmarc con política p=reject (puedes iniciar en p=quarantine tras validar reportes).",
+        summary: messages.findings["dns-dmarc"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -376,8 +374,7 @@ export function getRemediationForFinding(
     case "dns-caa":
       return {
         findingId: finding.id,
-        summary:
-          "Agrega registros CAA en el dominio raíz para autorizar únicamente a las CAs que emiten tus certificados TLS.",
+        summary: messages.findings["dns-caa"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
@@ -391,14 +388,13 @@ export function getRemediationForFinding(
     case "dns-dnssec":
       return {
         findingId: finding.id,
-        summary:
-          "Activa DNSSEC en tu zona DNS y publica el registro DS generado en tu registrador de dominio.",
+        summary: messages.findings["dns-dnssec"].remediationSummary,
         snippets: [
           {
             platform: "cloudflare",
             label: "Cloudflare (DNS)",
             filename: `DNSSEC · ${safeDomain}`,
-            code: `# En Cloudflare Dashboard:\n# 1. Selecciona la zona raíz de ${safeDomain}\n# 2. DNS -> Settings -> Enable DNSSEC\n# 3. Copia el registro DS (Key Tag, Algorithm, Digest Type, Digest) en tu registrador.`,
+            code: `${comments.dnssecStepHeader}\n${comments.dnssecStep1Prefix} ${safeDomain}\n${comments.dnssecStep2}\n${comments.dnssecStep3}`,
           },
         ],
       };
@@ -415,6 +411,7 @@ export function getRemediationForFinding(
  */
 export function buildConsolidatedCloudflareHeaders(
   report: AuditReport,
+  locale: Locale = "es",
 ): string | null {
   const actionableIds = new Set<string>(
     report.categories.http.findings
@@ -440,8 +437,9 @@ export function buildConsolidatedCloudflareHeaders(
   }
 
   const safeDomain = sanitizeDomainForSnippet(report.domain);
+  const messages = getMessages(locale);
   return [
-    `# public/_headers — Remediación HTTP sugerida para ${safeDomain}`,
+    `${messages.remediationCodeComments.consolidatedHeaderCommentPrefix} ${safeDomain}`,
     "/*",
     ...lines,
   ].join("\n");

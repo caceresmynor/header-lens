@@ -62,3 +62,34 @@ This file defines mandatory engineering, security, and workflow rules for AI age
   npm run build
   ```
 - Also ensure `npm audit --audit-level=high` passes with no high/critical vulnerabilities (enforced in `.github/workflows/ci.yml`).
+
+## Brand & UI Tokens (Suite Contract)
+
+`header-lens` shares a unified dark-first visual contract with its sister tool [`ci-lens`](https://ci-lens.caceresmynor.workers.dev) — no light/dark theme toggle in the web UI, while keeping a high-contrast light `@media print` stylesheet for PDF export.
+
+### Mandatory `:root` CSS Custom Properties (`src/index.css`)
+
+```css
+:root {
+  --bg-canvas: #090d0f;
+  --bg-surface: #0f1519;
+  --bg-elevated: #0b1013;
+  --border-subtle: #1e2930;
+  --border-hover: #2d3d47;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent-primary: #10b981;
+  --accent-hover: #059669;
+  --accent-warn: #f59e0b;
+  --accent-danger: #f43f5e;
+  --accent-info: #38bdf8;
+}
+```
+
+### Suite Layout Rules
+
+- **Header**: Left side displays the framed icon + `header-lens` + version (`v1.1.0`) in monospace; right side displays the compact `ES | EN` language switcher and `API ok` status indicator without horizontal overflow on 360 px mobile screens.
+- **Footer**: Displays `header-lens v1.1.0`, zero-PII notice, and a discreet ecosystem link bar to the GitHub repository (`https://github.com/caceresmynor/header-lens`) and `ci-lens` (`https://ci-lens.caceresmynor.workers.dev`) using `rel="noopener noreferrer"`.
+- **i18n & KV Cache Separation**: UI translation (`es` / `en`) lives exclusively in the frontend (`src/i18n/`). Cloudflare KV (`AUDIT_CACHE`) remains 100% language-agnostic so switching `ES ↔ EN` re-renders cached or live reports instantaneously without re-scanning or re-consuming Turnstile tokens.
+

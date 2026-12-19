@@ -30,12 +30,14 @@ const TURNSTILE_SCRIPT_SRC =
 interface TurnstileWidgetProps {
   readonly siteKey: string;
   readonly resetSignal: number;
+  readonly ariaLabel: string;
   readonly onTokenChange: (token: string | null) => void;
 }
 
 export function TurnstileWidget({
   siteKey,
   resetSignal,
+  ariaLabel,
   onTokenChange,
 }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -124,7 +126,7 @@ export function TurnstileWidget({
       <div
         ref={containerRef}
         id="turnstile-container"
-        aria-label="Verificación anti-bots de Cloudflare Turnstile"
+        aria-label={ariaLabel}
       />
     </div>
   );

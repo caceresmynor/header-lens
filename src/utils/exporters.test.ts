@@ -148,9 +148,9 @@ describe("safe exporters (Markdown, JSON, CSV CWE-1236)", () => {
       expect(md).toContain("**Puntaje global:** 62/100 (**C**)");
       expect(md).toContain("## Cabeceras HTTP (40/65 pts)");
       expect(md).toContain("## Postura DNS (22/35 pts)");
-      // Pipes inside observed and summary are escaped cleanly
-      expect(md).toContain("CSP con directiva débil \\| revisar.");
-      expect(md).toContain("\\| default-src");
+      // Pipes inside observed values are escaped cleanly
+      expect(md).toContain("=cmd\\|' /C calc'!A0 \\| default-src");
+      expect(md).toContain("CSP presente pero debilita la mitigación XSS");
       // Consolidated remediation block included
       expect(md).toContain("## Bloque sugerido de remediación (`public/_headers`)");
       expect(md).toContain("Strict-Transport-Security:");
