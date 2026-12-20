@@ -1,17 +1,27 @@
 import {
   AlertTriangle,
   ArrowRight,
+  ExternalLink,
   Loader2,
   Lock,
   Shield,
   ShieldAlert,
   Terminal,
 } from "lucide-react";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { FindingsSection } from "./components/FindingsSection";
 import { ScoreSummaryCard } from "./components/ScoreSummaryCard";
 import { TelemetryCard } from "./components/TelemetryCard";
 import { TurnstileWidget } from "./components/TurnstileWidget";
+import {
+  detectInitialLocale,
+  getMessages,
+  localizeErrorMessage,
+  localizeReport,
+  persistLocale,
+  syncDocumentLocale,
+  type Locale,
+} from "./i18n";
 import type {
   AuditCacheMetadata,
   AuditErrorPayload,
@@ -36,12 +46,12 @@ type AuditUiState =
   | {
       readonly kind: "blocked";
       readonly code: string;
-      readonly message: string;
+      readonly fallbackMessage: string;
     }
   | {
       readonly kind: "upstream_error";
       readonly code: string;
-      readonly message: string;
+      readonly fallbackMessage: string;
     };
 
 type MobileTab = "all" | "http" | "dns";
@@ -58,6 +68,9 @@ const SAMPLE_TARGETS: readonly SampleTarget[] = [
   { label: "metadata.google.internal", value: "metadata.google.internal" },
   { label: "example.com:8080", value: "example.com:8080" },
 ];
+
+const GITHUB_REPO_URL = "https://github.com/caceresmynor/header-lens";
+const CI_LENS_URL = "https://ci-lens.caceresmynor.workers.dev";
 
 const VALID_GRADES = new Set<string>(["A+", "A", "B", "C", "D", "F"]);
 const VALID_STATUSES = new Set<string>(["pass", "warn", "fail", "info"]);
@@ -174,9 +187,12 @@ function isAuditReport(value: unknown): value is AuditReport {
   );
 }
 
-function formatCapabilitiesTooltip(health: HealthResponse | null): string {
+function formatCapabilitiesTooltip(
+  health: HealthResponse | null,
+  locale: Locale,
+): string {
   if (health === null) {
-    return "Edge API standby";
+    return getMessages(locale).header.apiStandbyTooltip;
   }
   const { cache, telemetry, turnstile } = health.capabilities;
   return [
@@ -187,6 +203,7 @@ function formatCapabilitiesTooltip(health: HealthResponse | null): string {
 }
 
 export default function App() {
+  const [locale, setLocale] = useState<Locale>(() => detectInitialLocale());
   const [targetInput, setTargetInput] = useState("");
   const [auditState, setAuditState] = useState<AuditUiState>({ kind: "idle" });
   const [activeTab, setActiveTab] = useState<MobileTab>("all");
@@ -195,6 +212,17 @@ export default function App() {
     useState<TelemetryStatsResponse | null>(null);
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
   const [turnstileResetSignal, setTurnstileResetSignal] = useState(0);
+
+  const messages = useMemo(() => getMessages(locale), [locale]);
+
+  useEffect(() => {
+    syncDocumentLocale(locale);
+  }, [locale]);
+
+  function handleLocaleChange(nextLocale: Locale): void {
+    setLocale(nextLocale);
+    persistLocale(nextLocale);
+  }
 
   const fetchStats = useCallback(async (signal?: AbortSignal): Promise<void> => {
     try {
@@ -247,8 +275,7 @@ export default function App() {
       setAuditState({
         kind: "blocked",
         code: "TURNSTILE_REQUIRED",
-        message:
-          "Completa la verificación anti-bots (Turnstile) antes de iniciar la auditoría.",
+        fallbackMessage: messages.errors.TURNSTILE_REQUIRED,
       });
       return;
     }
@@ -288,14 +315,14 @@ export default function App() {
           setAuditState({
             kind: "blocked",
             code: payload.code,
-            message: payload.error,
+            fallbackMessage: payload.error,
           });
           return;
         }
         setAuditState({
           kind: "upstream_error",
           code: payload.code,
-          message: payload.error,
+          fallbackMessage: payload.error,
         });
         return;
       }
@@ -303,14 +330,13 @@ export default function App() {
       setAuditState({
         kind: "upstream_error",
         code: "UNEXPECTED_RESPONSE",
-        message: "Respuesta inesperada del Worker al ejecutar la auditoría.",
+        fallbackMessage: messages.errors.UNEXPECTED_RESPONSE,
       });
     } catch {
       setAuditState({
         kind: "upstream_error",
         code: "NETWORK_ERROR",
-        message:
-          "No se pudo conectar con /api/audit. Verifica tu conexión o que el Worker esté activo.",
+        fallbackMessage: messages.errors.NETWORK_ERROR,
       });
     } finally {
       if (turnstileActive) {
@@ -332,43 +358,91 @@ export default function App() {
     void runAudit(value);
   }
 
+  const localizedReport = useMemo(() => {
+    if (auditState.kind !== "report") {
+      return null;
+    }
+    return localizeReport(auditState.report, locale);
+  }, [auditState, locale]);
+
   const isLoading = auditState.kind === "loading";
-  const capabilitiesTooltip = formatCapabilitiesTooltip(apiHealth);
+  const capabilitiesTooltip = formatCapabilitiesTooltip(apiHealth, locale);
+  const displayVersion = apiHealth?.version ?? "1.1.0";
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0c0e11] text-[#edf0f5] print:bg-white print:text-gray-900">
-      <header className="print-surface border-b border-white/[0.08] bg-[#0f1216]/90">
-        <div className="mx-auto flex w-full max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <div className="print-surface flex h-8 w-8 items-center justify-center rounded-md border border-white/10 bg-[#161a21]">
+    <div className="min-h-screen flex flex-col bg-[#090d0f] text-[#f1f5f9] print:bg-white print:text-gray-900">
+      <header className="print-surface border-b border-[#1e2930] bg-[#0f1519]/95">
+        <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2 px-3 py-3.5 sm:px-6 sm:py-4">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-2.5">
+            <div className="print-surface flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#1e2930] bg-[#0b1013] sm:h-8 sm:w-8">
               <Shield
-                className="h-4 w-4 text-emerald-400 print:text-emerald-700"
+                className="h-4 w-4 text-[#10b981] print:text-emerald-700"
                 aria-hidden="true"
               />
             </div>
-            <div className="flex items-baseline gap-2">
-              <span className="print-text-primary font-mono text-sm font-semibold tracking-tight text-[#edf0f5]">
+            <div className="flex min-w-0 items-baseline gap-1.5 sm:gap-2">
+              <span className="print-text-primary truncate font-mono text-sm font-semibold tracking-tight text-[#f1f5f9]">
                 header-lens
               </span>
-              <span className="print-text-muted font-mono text-xs text-[#7c8594]">
-                v{apiHealth?.version ?? "1.0.0"}
+              <span className="print-text-muted shrink-0 font-mono text-[11px] text-[#64748b] sm:text-xs">
+                v{displayVersion}
               </span>
             </div>
           </div>
 
-          <div
-            title={capabilitiesTooltip}
-            className="no-print flex items-center gap-2 font-mono text-xs text-[#8b94a3]"
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                apiHealth?.status === "ok" ? "bg-emerald-400" : "bg-[#555e6d]"
-              }`}
-              aria-hidden="true"
-            />
-            <span>
-              {apiHealth?.status === "ok" ? "edge api ok" : "edge api standby"}
-            </span>
+          <div className="no-print flex shrink-0 items-center gap-2 sm:gap-3">
+            <div
+              role="group"
+              aria-label={messages.header.languageSwitcherLabel}
+              className="inline-flex items-center rounded border border-[#1e2930] bg-[#0b1013] p-0.5 font-mono text-[11px]"
+            >
+              <button
+                id="lang-es"
+                type="button"
+                aria-pressed={locale === "es"}
+                onClick={() => handleLocaleChange("es")}
+                className={`rounded px-1.5 py-0.5 transition-colors ${
+                  locale === "es"
+                    ? "bg-[#1e2930] font-semibold text-[#f1f5f9]"
+                    : "text-[#64748b] hover:text-[#94a3b8]"
+                }`}
+              >
+                ES
+              </button>
+              <span className="px-0.5 text-[#2d3d47]" aria-hidden="true">
+                |
+              </span>
+              <button
+                id="lang-en"
+                type="button"
+                aria-pressed={locale === "en"}
+                onClick={() => handleLocaleChange("en")}
+                className={`rounded px-1.5 py-0.5 transition-colors ${
+                  locale === "en"
+                    ? "bg-[#1e2930] font-semibold text-[#f1f5f9]"
+                    : "text-[#64748b] hover:text-[#94a3b8]"
+                }`}
+              >
+                EN
+              </button>
+            </div>
+
+            <div
+              title={capabilitiesTooltip}
+              className="flex items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-[#94a3b8] sm:text-xs"
+            >
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  apiHealth?.status === "ok" ? "bg-[#10b981]" : "bg-[#64748b]"
+                }`}
+                aria-hidden="true"
+              />
+              <span>
+                {apiHealth?.status === "ok"
+                  ? messages.header.apiOk
+                  : messages.header.apiStandby}
+              </span>
+            </div>
           </div>
         </div>
       </header>
@@ -381,28 +455,26 @@ export default function App() {
           >
             <h1
               id="console-heading"
-              className="text-2xl font-semibold tracking-tight text-[#f3f6fa] sm:text-3xl"
+              className="text-2xl font-semibold tracking-tight text-[#f1f5f9] sm:text-3xl"
             >
-              Auditor de postura HTTP y DNS en el edge
+              {messages.hero.heading}
             </h1>
-            <p className="max-w-2xl text-sm leading-relaxed text-[#9aa3b2]">
-              Inspecciona cabeceras de seguridad HTTP, cadena de redirecciones y
-              postura DNS (SPF, DMARC, CAA, DNSSEC) desde Cloudflare Workers con
-              protección anti-SSRF en cada salto.
+            <p className="max-w-2xl text-sm leading-relaxed text-[#94a3b8]">
+              {messages.hero.subtitle}
             </p>
           </section>
 
           <section
-            aria-label="Formulario de auditoría"
-            className="no-print rounded-lg border border-white/[0.09] bg-[#13161b] p-4 shadow-xl shadow-black/25 sm:p-6"
+            aria-label={messages.form.sectionAriaLabel}
+            className="no-print rounded-lg border border-[#1e2930] bg-[#0f1519] p-4 shadow-xl shadow-black/25 sm:p-6"
           >
             <form onSubmit={handleSubmit} className="space-y-4" noValidate>
               <label
                 htmlFor="domain-input"
-                className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[#8b94a3]"
+                className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-[#94a3b8]"
               >
-                <span>Dominio o URL objetivo</span>
-                <span className="font-mono text-[11px] normal-case text-[#6e7787]">
+                <span>{messages.form.label}</span>
+                <span className="font-mono text-[11px] normal-case text-[#64748b]">
                   POST /api/audit
                 </span>
               </label>
@@ -410,7 +482,7 @@ export default function App() {
               <div className="flex flex-col gap-3 sm:flex-row">
                 <div className="relative flex-1">
                   <Terminal
-                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6e7787]"
+                    className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748b]"
                     aria-hidden="true"
                   />
                   <input
@@ -423,8 +495,8 @@ export default function App() {
                     spellCheck={false}
                     value={targetInput}
                     onChange={(event) => setTargetInput(event.target.value)}
-                    placeholder="example.com o https://example.com"
-                    className="w-full rounded-md border border-white/[0.11] bg-[#0c0e11] py-2.5 pl-10 pr-3.5 font-mono text-sm text-[#f3f6fa] placeholder:text-[#5b6474] transition-colors focus:border-emerald-400/70 focus:outline-none focus:ring-2 focus:ring-emerald-400/20"
+                    placeholder={messages.form.placeholder}
+                    className="w-full rounded-md border border-[#1e2930] bg-[#0b1013] py-2.5 pl-10 pr-3.5 font-mono text-sm text-[#f1f5f9] placeholder:text-[#64748b] transition-colors focus:border-[#10b981] focus:outline-none focus:ring-2 focus:ring-[#10b981]/20"
                   />
                 </div>
 
@@ -434,7 +506,7 @@ export default function App() {
                   disabled={
                     isLoading || (turnstileActive && turnstileToken === null)
                   }
-                  className="inline-flex items-center justify-center gap-2 rounded-md bg-emerald-500 px-5 py-2.5 text-sm font-medium text-[#08120e] transition-colors hover:bg-emerald-400 focus:outline-none focus:ring-2 focus:ring-emerald-400/40 disabled:cursor-not-allowed disabled:opacity-60"
+                  className="inline-flex items-center justify-center gap-2 rounded-md bg-[#10b981] px-5 py-2.5 text-sm font-medium text-[#06130e] transition-colors hover:bg-[#059669] focus:outline-none focus:ring-2 focus:ring-[#10b981]/40 disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   {isLoading ? (
                     <>
@@ -442,11 +514,11 @@ export default function App() {
                         className="h-4 w-4 animate-spin"
                         aria-hidden="true"
                       />
-                      <span>Analizando</span>
+                      <span>{messages.form.submitting}</span>
                     </>
                   ) : (
                     <>
-                      <span>Auditar</span>
+                      <span>{messages.form.submit}</span>
                       <ArrowRight className="h-4 w-4" aria-hidden="true" />
                     </>
                   )}
@@ -457,19 +529,22 @@ export default function App() {
                 <TurnstileWidget
                   siteKey={apiHealth.turnstileSiteKey}
                   resetSignal={turnstileResetSignal}
+                  ariaLabel={messages.form.turnstileAriaLabel}
                   onTokenChange={setTurnstileToken}
                 />
               )}
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="text-xs text-[#6e7787]">Pruebas rápidas:</span>
+                <span className="text-xs text-[#64748b]">
+                  {messages.form.quickTests}
+                </span>
                 {SAMPLE_TARGETS.map((sample) => (
                   <button
                     key={sample.label}
                     type="button"
                     onClick={() => handleSelectSample(sample.value)}
                     disabled={isLoading}
-                    className="rounded border border-white/[0.08] bg-[#191d24] px-2.5 py-1 font-mono text-xs text-[#b5becd] transition-colors hover:border-white/20 hover:text-white disabled:opacity-50"
+                    className="rounded border border-[#1e2930] bg-[#0b1013] px-2.5 py-1 font-mono text-xs text-[#94a3b8] transition-colors hover:border-[#2d3d47] hover:text-[#f1f5f9] disabled:opacity-50"
                   >
                     {sample.label}
                   </button>
@@ -478,18 +553,15 @@ export default function App() {
             </form>
 
             {auditState.kind === "idle" && (
-              <div className="mt-5 flex items-start gap-3 border-t border-white/[0.07] pt-5 text-xs leading-relaxed text-[#7c8594]">
+              <div className="mt-5 flex items-start gap-3 border-t border-[#1e2930] pt-5 text-xs leading-relaxed text-[#64748b]">
                 <Lock
-                  className="mt-0.5 h-4 w-4 shrink-0 text-[#6e7787]"
+                  className="mt-0.5 h-4 w-4 shrink-0 text-[#64748b]"
                   aria-hidden="true"
                 />
                 <p>
-                  Introduce un dominio público para evaluar 9 controles HTTP (65
-                  pts) y 4 controles DNS vía DoH (35 pts). Se bloquean IPs
-                  literales,{" "}
-                  <code className="font-mono text-[#b5becd]">localhost</code>,
-                  sufijos internos, puertos no estándar y redirecciones
-                  inseguras.
+                  {messages.form.idleHelpPrefix}{" "}
+                  <code className="font-mono text-[#94a3b8]">localhost</code>
+                  {messages.form.idleHelpSuffix}
                 </p>
               </div>
             )}
@@ -497,16 +569,16 @@ export default function App() {
             {auditState.kind === "loading" && (
               <div
                 aria-live="polite"
-                className="mt-5 flex items-center gap-3 border-t border-white/[0.07] pt-5 font-mono text-xs text-[#9aa3b2]"
+                className="mt-5 flex items-center gap-3 border-t border-[#1e2930] pt-5 font-mono text-xs text-[#94a3b8]"
               >
                 <Loader2
-                  className="h-4 w-4 shrink-0 animate-spin text-emerald-400"
+                  className="h-4 w-4 shrink-0 animate-spin text-[#10b981]"
                   aria-hidden="true"
                 />
                 <span>
-                  Inspeccionando cabeceras HTTP y registros DNS para{" "}
-                  <strong className="text-[#edf0f5]">
-                    {auditState.target || "objetivo"}
+                  {messages.form.loadingPrefix}{" "}
+                  <strong className="text-[#f1f5f9]">
+                    {auditState.target || messages.form.loadingFallbackTarget}
                   </strong>
                   …
                 </span>
@@ -517,26 +589,30 @@ export default function App() {
               <div
                 id="audit-error-blocked"
                 role="alert"
-                className="mt-5 rounded-md border border-rose-500/25 bg-rose-950/25 p-4"
+                className="mt-5 rounded-md border border-[#f43f5e]/30 bg-rose-950/25 p-4"
               >
                 <div className="flex items-start gap-3">
                   <ShieldAlert
-                    className="mt-0.5 h-4 w-4 shrink-0 text-rose-400"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#f43f5e]"
                     aria-hidden="true"
                   />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-medium text-rose-200">
                         {auditState.code.startsWith("TURNSTILE_")
-                          ? "Verificación anti-bots requerida"
-                          : "Objetivo bloqueado por la política anti-SSRF"}
+                          ? messages.form.blockedTurnstileTitle
+                          : messages.form.blockedAntiSsrfTitle}
                       </p>
-                      <span className="rounded bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] text-rose-300">
+                      <span className="rounded bg-[#f43f5e]/15 px-2 py-0.5 font-mono text-[11px] text-rose-300">
                         {auditState.code}
                       </span>
                     </div>
-                    <p className="text-xs leading-relaxed text-[#d7dce5]">
-                      {auditState.message}
+                    <p className="text-xs leading-relaxed text-[#f1f5f9]/90">
+                      {localizeErrorMessage(
+                        auditState.code,
+                        auditState.fallbackMessage,
+                        locale,
+                      )}
                     </p>
                   </div>
                 </div>
@@ -547,24 +623,28 @@ export default function App() {
               <div
                 id="audit-error-upstream"
                 role="alert"
-                className="mt-5 rounded-md border border-amber-500/25 bg-amber-950/25 p-4"
+                className="mt-5 rounded-md border border-[#f59e0b]/30 bg-amber-950/25 p-4"
               >
                 <div className="flex items-start gap-3">
                   <AlertTriangle
-                    className="mt-0.5 h-4 w-4 shrink-0 text-amber-400"
+                    className="mt-0.5 h-4 w-4 shrink-0 text-[#f59e0b]"
                     aria-hidden="true"
                   />
                   <div className="min-w-0 flex-1 space-y-1.5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-sm font-medium text-amber-200">
-                        No se pudo completar la inspección remota
+                        {messages.form.upstreamErrorTitle}
                       </p>
-                      <span className="rounded bg-amber-500/15 px-2 py-0.5 font-mono text-[11px] text-amber-300">
+                      <span className="rounded bg-[#f59e0b]/15 px-2 py-0.5 font-mono text-[11px] text-amber-300">
                         {auditState.code}
                       </span>
                     </div>
-                    <p className="text-xs leading-relaxed text-[#e5dcc9]">
-                      {auditState.message}
+                    <p className="text-xs leading-relaxed text-[#f1f5f9]/90">
+                      {localizeErrorMessage(
+                        auditState.code,
+                        auditState.fallbackMessage,
+                        locale,
+                      )}
                     </p>
                   </div>
                 </div>
@@ -572,25 +652,25 @@ export default function App() {
             )}
           </section>
 
-          {auditState.kind === "report" && (
+          {auditState.kind === "report" && localizedReport !== null && (
             <div className="space-y-6">
-              <ScoreSummaryCard report={auditState.report} />
+              <ScoreSummaryCard report={auditState.report} locale={locale} />
 
               <div
                 role="tablist"
-                aria-label="Filtrar categoría de hallazgos"
-                className="no-print grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#13161b] p-1 sm:hidden"
+                aria-label={messages.tabs.ariaLabel}
+                className="no-print grid grid-cols-3 gap-1 rounded-lg border border-[#1e2930] bg-[#0f1519] p-1 sm:hidden"
               >
                 {(
                   [
-                    { id: "all", label: "Todo" },
+                    { id: "all", label: messages.tabs.all },
                     {
                       id: "http",
-                      label: `HTTP (${auditState.report.categories.http.score}/${auditState.report.categories.http.maxScore})`,
+                      label: `HTTP (${localizedReport.categories.http.score}/${localizedReport.categories.http.maxScore})`,
                     },
                     {
                       id: "dns",
-                      label: `DNS (${auditState.report.categories.dns.score}/${auditState.report.categories.dns.maxScore})`,
+                      label: `DNS (${localizedReport.categories.dns.score}/${localizedReport.categories.dns.maxScore})`,
                     },
                   ] as const
                 ).map((tab) => (
@@ -602,8 +682,8 @@ export default function App() {
                     onClick={() => setActiveTab(tab.id)}
                     className={`rounded-md px-2 py-1.5 font-mono text-xs transition-colors ${
                       activeTab === tab.id
-                        ? "bg-[#222833] text-[#f3f6fa]"
-                        : "text-[#8b94a3] hover:text-[#d7dce5]"
+                        ? "bg-[#1e2930] text-[#f1f5f9]"
+                        : "text-[#94a3b8] hover:text-[#f1f5f9]"
                     }`}
                   >
                     {tab.label}
@@ -621,12 +701,14 @@ export default function App() {
                 >
                   <FindingsSection
                     id="http-findings"
-                    title="Cabeceras HTTP"
-                    subtitle="Redirección HTTPS, HSTS, CSP, cabeceras defensivas y banderas de cookies (sin valores)"
-                    domain={auditState.report.domain}
-                    category={auditState.report.categories.http}
+                    title={messages.sections.httpTitle}
+                    subtitle={messages.sections.httpSubtitle}
+                    domain={localizedReport.domain}
+                    locale={locale}
+                    category={localizedReport.categories.http}
                     consolidatedHeaders={buildConsolidatedCloudflareHeaders(
-                      auditState.report,
+                      localizedReport,
+                      locale,
                     )}
                   />
                 </div>
@@ -640,33 +722,69 @@ export default function App() {
                 >
                   <FindingsSection
                     id="dns-findings"
-                    title="Postura DNS"
-                    subtitle="Consultas DNS-over-HTTPS para SPF, DMARC, CAA y validación DNSSEC"
-                    domain={auditState.report.domain}
-                    category={auditState.report.categories.dns}
-                    notice={getSubdomainDnsNotice(auditState.report.domain)}
+                    title={messages.sections.dnsTitle}
+                    subtitle={messages.sections.dnsSubtitle}
+                    domain={localizedReport.domain}
+                    locale={locale}
+                    category={localizedReport.categories.dns}
+                    notice={getSubdomainDnsNotice(
+                      localizedReport.domain,
+                      locale,
+                    )}
                   />
                 </div>
               </div>
             </div>
           )}
 
-          <TelemetryCard stats={telemetryStats} />
+          <TelemetryCard stats={telemetryStats} locale={locale} />
         </div>
       </main>
 
-      <footer className="print-surface border-t border-white/[0.06]">
-        <div className="mx-auto flex w-full max-w-4xl flex-col gap-2 px-4 py-5 text-xs text-[#6e7787] sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <span className="print-text-muted">
-            header-lens v{apiHealth?.version ?? "1.0.0"} · Zero PII · Sin
-            almacenamiento de dominios ni cookies
-          </span>
-          <span
-            title={capabilitiesTooltip}
-            className="print-text-muted font-mono"
-          >
-            Cloudflare Workers · Hono · DoH
-          </span>
+      <footer className="print-surface border-t border-[#1e2930] bg-[#0b1013]/60">
+        <div className="mx-auto flex w-full max-w-4xl flex-col gap-2.5 px-4 py-5 text-xs text-[#64748b] sm:px-6">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
+            <span className="print-text-muted">
+              <span className="font-mono text-[#94a3b8] print-text-primary">
+                header-lens v{displayVersion}
+              </span>{" "}
+              · {messages.footer.zeroPiiNotice}
+            </span>
+            <span
+              title={capabilitiesTooltip}
+              className="print-text-muted font-mono"
+            >
+              Cloudflare Workers · Hono · DoH
+            </span>
+          </div>
+
+          <div className="no-print flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#1e2930]/80 pt-2.5 text-[11px] text-[#64748b]">
+            <span>{messages.footer.ecosystemPrefix}</span>
+            <a
+              href={GITHUB_REPO_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#f1f5f9]"
+            >
+              <span>{messages.footer.githubLabel}</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+            <span aria-hidden="true" className="text-[#2d3d47]">
+              ·
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span>{messages.footer.sisterToolPrefix}</span>
+              <a
+                href={CI_LENS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#10b981]"
+              >
+                <span>ci-lens</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+            </span>
+          </div>
         </div>
       </footer>
     </div>

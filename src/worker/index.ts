@@ -23,7 +23,7 @@ import {
 } from "./storage/telemetryStore";
 
 export const SERVICE_NAME = "header-lens";
-export const SERVICE_VERSION = "1.0.0";
+export const SERVICE_VERSION = "1.1.0";
 
 const validateRequestSchema = z.object({
   domain: z.string(),

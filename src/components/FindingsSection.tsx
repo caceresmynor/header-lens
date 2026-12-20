@@ -8,6 +8,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useState } from "react";
+import { getMessages, type Locale } from "../i18n";
 import type {
   AuditFinding,
   CategoryAuditResult,
@@ -23,6 +24,7 @@ interface FindingsSectionProps {
   readonly title: string;
   readonly subtitle: string;
   readonly domain: string;
+  readonly locale: Locale;
   readonly category: CategoryAuditResult;
   readonly notice?: string | null;
   readonly consolidatedHeaders?: string | null;
@@ -31,10 +33,10 @@ interface FindingsSectionProps {
 const OBSERVED_COLLAPSE_THRESHOLD = 160;
 
 const STATUS_BADGE_STYLES: Readonly<Record<FindingStatus, string>> = {
-  pass: "border-emerald-500/25 bg-emerald-950/40 text-emerald-300 print-badge-pass",
-  warn: "border-amber-500/25 bg-amber-950/40 text-amber-300 print-badge-warn",
-  fail: "border-rose-500/25 bg-rose-950/40 text-rose-300 print-badge-fail",
-  info: "border-white/10 bg-[#1a1f27] text-[#9aa3b2] print-badge-info",
+  pass: "border-[#10b981]/30 bg-emerald-950/40 text-emerald-300 print-badge-pass",
+  warn: "border-[#f59e0b]/30 bg-amber-950/40 text-amber-300 print-badge-warn",
+  fail: "border-[#f43f5e]/30 bg-rose-950/40 text-rose-300 print-badge-fail",
+  info: "border-[#38bdf8]/25 bg-sky-950/30 text-sky-300 print-badge-info",
 };
 
 const STATUS_LABELS: Readonly<Record<FindingStatus, string>> = {
@@ -72,13 +74,13 @@ async function copyTextToClipboard(text: string): Promise<boolean> {
 
 function CopyButton({
   text,
-  label = "Copiar",
-  copiedLabel = "Copiado",
+  label,
+  copiedLabel,
   buttonId,
 }: {
   readonly text: string;
-  readonly label?: string;
-  readonly copiedLabel?: string;
+  readonly label: string;
+  readonly copiedLabel: string;
   readonly buttonId?: string;
 }) {
   const [copied, setCopied] = useState(false);
@@ -96,16 +98,16 @@ function CopyButton({
       id={buttonId}
       type="button"
       onClick={() => void handleCopy()}
-      className="no-print inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#191d24] px-2 py-1 font-mono text-[11px] text-[#b5becd] transition-colors hover:border-white/20 hover:text-white"
+      className="no-print inline-flex items-center gap-1.5 rounded border border-[#1e2930] bg-[#0f1519] px-2 py-1 font-mono text-[11px] text-[#94a3b8] transition-colors hover:border-[#2d3d47] hover:text-[#f1f5f9]"
     >
       {copied ? (
         <>
-          <Check className="h-3 w-3 text-emerald-400" aria-hidden="true" />
+          <Check className="h-3 w-3 text-[#10b981]" aria-hidden="true" />
           <span className="text-emerald-300">{copiedLabel}</span>
         </>
       ) : (
         <>
-          <Copy className="h-3 w-3 text-[#8b94a3]" aria-hidden="true" />
+          <Copy className="h-3 w-3 text-[#64748b]" aria-hidden="true" />
           <span>{label}</span>
         </>
       )}
@@ -116,10 +118,13 @@ function CopyButton({
 function ObservedValueBox({
   findingId,
   observed,
+  locale,
 }: {
   readonly findingId: string;
   readonly observed: string;
+  readonly locale: Locale;
 }) {
+  const t = getMessages(locale).sections;
   const isLong = observed.length > OBSERVED_COLLAPSE_THRESHOLD;
   const [expanded, setExpanded] = useState(false);
   const preview = isLong
@@ -127,20 +132,20 @@ function ObservedValueBox({
     : observed;
 
   return (
-    <div className="print-code-box rounded border border-white/[0.06] bg-[#0c0e11] px-3 py-2">
+    <div className="print-code-box rounded border border-[#1e2930] bg-[#0b1013] px-3 py-2">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           {isLong && !expanded ? (
             <>
-              <code className="block break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc] print:hidden">
+              <code className="block break-all font-mono text-[11px] leading-relaxed text-[#f1f5f9] print:hidden">
                 {preview}
               </code>
-              <code className="hidden break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc] print:block print-text-primary">
+              <code className="hidden break-all font-mono text-[11px] leading-relaxed text-[#f1f5f9] print:block print-text-primary">
                 {observed}
               </code>
             </>
           ) : (
-            <code className="print-text-primary block break-all font-mono text-[11px] leading-relaxed text-[#c8d0dc]">
+            <code className="print-text-primary block break-all font-mono text-[11px] leading-relaxed text-[#f1f5f9]">
               {observed}
             </code>
           )}
@@ -149,27 +154,31 @@ function ObservedValueBox({
         <div className="no-print shrink-0">
           <CopyButton
             text={observed}
+            label={t.copy}
+            copiedLabel={t.copied}
             buttonId={`copy-observed-${findingId}`}
           />
         </div>
       </div>
 
       {isLong && (
-        <div className="no-print mt-2 flex items-center border-t border-white/[0.05] pt-1.5">
+        <div className="no-print mt-2 flex items-center border-t border-[#1e2930] pt-1.5">
           <button
             type="button"
             onClick={() => setExpanded((current) => !current)}
-            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8b94a3] transition-colors hover:text-[#edf0f5]"
+            className="inline-flex items-center gap-1 font-mono text-[11px] text-[#94a3b8] transition-colors hover:text-[#f1f5f9]"
           >
             {expanded ? (
               <>
                 <ChevronUp className="h-3 w-3" aria-hidden="true" />
-                <span>Ocultar</span>
+                <span>{t.hide}</span>
               </>
             ) : (
               <>
                 <ChevronDown className="h-3 w-3" aria-hidden="true" />
-                <span>Ver completo ({observed.length} chars)</span>
+                <span>
+                  {t.showFull} ({observed.length} {t.chars})
+                </span>
               </>
             )}
           </button>
@@ -182,11 +191,15 @@ function ObservedValueBox({
 function FindingRow({
   finding,
   domain,
+  locale,
 }: {
   readonly finding: AuditFinding;
   readonly domain: string;
+  readonly locale: Locale;
 }) {
-  const remediation = getRemediationForFinding(finding, domain);
+  const messages = getMessages(locale);
+  const t = messages.sections;
+  const remediation = getRemediationForFinding(finding, domain, locale);
   const [remediationOpen, setRemediationOpen] = useState(false);
   const [selectedPlatform, setSelectedPlatform] =
     useState<RemediationPlatform>(
@@ -207,24 +220,28 @@ function FindingRow({
           >
             {STATUS_LABELS[finding.status]}
           </span>
-          <h3 className="print-text-primary text-sm font-medium text-[#edf0f5]">
+          <h3 className="print-text-primary text-sm font-medium text-[#f1f5f9]">
             {finding.title}
           </h3>
         </div>
 
-        <span className="print-text-muted shrink-0 font-mono text-xs text-[#8b94a3]">
+        <span className="print-text-muted shrink-0 font-mono text-xs text-[#94a3b8]">
           {finding.maxPoints > 0
-            ? `${finding.points}/${finding.maxPoints} pts`
-            : "informativo"}
+            ? `${finding.points}/${finding.maxPoints} ${messages.summary.pts}`
+            : t.informational}
         </span>
       </div>
 
-      <p className="print-text-muted text-xs leading-relaxed text-[#9aa3b2]">
+      <p className="print-text-muted text-xs leading-relaxed text-[#94a3b8]">
         {finding.summary}
       </p>
 
       {finding.observed !== null && (
-        <ObservedValueBox findingId={finding.id} observed={finding.observed} />
+        <ObservedValueBox
+          findingId={finding.id}
+          observed={finding.observed}
+          locale={locale}
+        />
       )}
 
       {remediation !== null && activeSnippet !== null && (
@@ -234,27 +251,27 @@ function FindingRow({
             type="button"
             aria-expanded={remediationOpen}
             onClick={() => setRemediationOpen((open) => !open)}
-            className="inline-flex items-center gap-1.5 rounded border border-white/[0.08] bg-[#171b22] px-2.5 py-1 text-xs font-medium text-[#c8d0dc] transition-colors hover:border-white/20 hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded border border-[#1e2930] bg-[#0b1013] px-2.5 py-1 text-xs font-medium text-[#f1f5f9] transition-colors hover:border-[#2d3d47]"
           >
-            <Wrench className="h-3.5 w-3.5 text-emerald-400" aria-hidden="true" />
-            <span>Cómo remediar</span>
+            <Wrench className="h-3.5 w-3.5 text-[#10b981]" aria-hidden="true" />
+            <span>{t.howToRemediate}</span>
             {remediationOpen ? (
-              <ChevronUp className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+              <ChevronUp className="h-3.5 w-3.5 text-[#94a3b8]" aria-hidden="true" />
             ) : (
-              <ChevronDown className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+              <ChevronDown className="h-3.5 w-3.5 text-[#94a3b8]" aria-hidden="true" />
             )}
           </button>
 
           {remediationOpen && (
-            <div className="mt-2.5 space-y-3 rounded-md border border-white/[0.08] bg-[#0e1116] p-3.5">
-              <p className="text-xs leading-relaxed text-[#b5becd]">
+            <div className="mt-2.5 space-y-3 rounded-md border border-[#1e2930] bg-[#0b1013] p-3.5">
+              <p className="text-xs leading-relaxed text-[#94a3b8]">
                 {remediation.summary}
               </p>
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div
                   role="tablist"
-                  aria-label={`Plataforma de remediación para ${finding.title}`}
+                  aria-label={`${t.remediationTabsAriaPrefix} ${finding.title}`}
                   className="flex flex-wrap items-center gap-1"
                 >
                   {remediation.snippets.map((snippet) => (
@@ -266,8 +283,8 @@ function FindingRow({
                       onClick={() => setSelectedPlatform(snippet.platform)}
                       className={`rounded px-2.5 py-1 font-mono text-[11px] transition-colors ${
                         activeSnippet.platform === snippet.platform
-                          ? "bg-[#222833] text-[#f3f6fa]"
-                          : "text-[#8b94a3] hover:text-[#d7dce5]"
+                          ? "bg-[#1e2930] text-[#f1f5f9]"
+                          : "text-[#94a3b8] hover:text-[#f1f5f9]"
                       }`}
                     >
                       {snippet.label}
@@ -277,17 +294,19 @@ function FindingRow({
 
                 <CopyButton
                   text={activeSnippet.code}
+                  label={t.copy}
+                  copiedLabel={t.copied}
                   buttonId={`copy-remediation-${finding.id}`}
                 />
               </div>
 
-              <div className="overflow-x-auto rounded border border-white/[0.06] bg-[#0a0c0f] p-3">
+              <div className="overflow-x-auto rounded border border-[#1e2930] bg-[#090d0f] p-3">
                 {activeSnippet.filename !== undefined && (
-                  <p className="mb-1.5 font-mono text-[10px] text-[#6e7787]">
+                  <p className="mb-1.5 font-mono text-[10px] text-[#64748b]">
                     {activeSnippet.filename}
                   </p>
                 )}
-                <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#d7dce5]">
+                <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#f1f5f9]">
                   <code>{activeSnippet.code}</code>
                 </pre>
               </div>
@@ -304,37 +323,40 @@ export function FindingsSection({
   title,
   subtitle,
   domain,
+  locale,
   category,
   notice,
   consolidatedHeaders,
 }: FindingsSectionProps) {
+  const messages = getMessages(locale);
+  const t = messages.sections;
   const [headersPreviewOpen, setHeadersPreviewOpen] = useState(false);
 
   return (
     <section
       id={id}
       aria-labelledby={`${id}-heading`}
-      className="print-surface overflow-hidden rounded-lg border border-white/[0.09] bg-[#13161b]"
+      className="print-surface overflow-hidden rounded-lg border border-[#1e2930] bg-[#0f1519]"
     >
-      <div className="print-header-bar flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#161a21] px-4 py-3.5 sm:px-5">
+      <div className="print-header-bar flex flex-wrap items-center justify-between gap-2 border-b border-[#1e2930] bg-[#0b1013] px-4 py-3.5 sm:px-5">
         <div>
           <h2
             id={`${id}-heading`}
-            className="print-text-primary text-sm font-semibold tracking-tight text-[#f3f6fa]"
+            className="print-text-primary text-sm font-semibold tracking-tight text-[#f1f5f9]"
           >
             {title}
           </h2>
-          <p className="print-text-muted text-xs text-[#7c8594]">{subtitle}</p>
+          <p className="print-text-muted text-xs text-[#64748b]">{subtitle}</p>
         </div>
-        <span className="print-badge-info rounded border border-white/10 bg-[#0c0e11] px-2.5 py-1 font-mono text-xs text-[#c8d0dc]">
-          {category.score} / {category.maxScore} pts
+        <span className="print-badge-info rounded border border-[#1e2930] bg-[#090d0f] px-2.5 py-1 font-mono text-xs text-[#f1f5f9]">
+          {category.score} / {category.maxScore} {messages.summary.pts}
         </span>
       </div>
 
       {notice !== undefined && notice !== null && (
-        <div className="print-code-box flex items-start gap-2.5 border-b border-white/[0.07] bg-[#11151c] px-4 py-3 text-xs text-[#9aa3b2] sm:px-5">
+        <div className="print-code-box flex items-start gap-2.5 border-b border-[#1e2930] bg-[#0b1013] px-4 py-3 text-xs text-[#94a3b8] sm:px-5">
           <Info
-            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b94a3]"
+            className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#38bdf8]"
             aria-hidden="true"
           />
           <p className="print-text-muted leading-relaxed">{notice}</p>
@@ -342,44 +364,44 @@ export function FindingsSection({
       )}
 
       {consolidatedHeaders !== undefined && consolidatedHeaders !== null && (
-        <div className="no-print border-b border-white/[0.07] bg-[#10141a] px-4 py-3 sm:px-5">
+        <div className="no-print border-b border-[#1e2930] bg-[#0b1013] px-4 py-3 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               id="toggle-consolidated-headers"
               type="button"
               aria-expanded={headersPreviewOpen}
               onClick={() => setHeadersPreviewOpen((open) => !open)}
-              className="inline-flex items-center gap-2 text-xs font-medium text-[#d7dce5] transition-colors hover:text-white"
+              className="inline-flex items-center gap-2 text-xs font-medium text-[#f1f5f9] transition-colors hover:text-white"
             >
               <FileCode2
-                className="h-3.5 w-3.5 text-emerald-400"
+                className="h-3.5 w-3.5 text-[#10b981]"
                 aria-hidden="true"
               />
               <span>
-                Bloque consolidado{" "}
+                {t.consolidatedHeadersPrefix}{" "}
                 <code className="font-mono text-emerald-300">
                   public/_headers
                 </code>{" "}
-                (Cloudflare)
+                {t.consolidatedHeadersSuffix}
               </span>
               {headersPreviewOpen ? (
-                <ChevronUp className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+                <ChevronUp className="h-3.5 w-3.5 text-[#94a3b8]" aria-hidden="true" />
               ) : (
-                <ChevronDown className="h-3.5 w-3.5 text-[#8b94a3]" aria-hidden="true" />
+                <ChevronDown className="h-3.5 w-3.5 text-[#94a3b8]" aria-hidden="true" />
               )}
             </button>
 
             <CopyButton
               text={consolidatedHeaders}
-              label="Copiar _headers"
-              copiedLabel="Copiado"
+              label={t.copyHeadersButton}
+              copiedLabel={t.copied}
               buttonId="copy-consolidated-headers"
             />
           </div>
 
           {headersPreviewOpen && (
-            <div className="mt-2.5 overflow-x-auto rounded border border-white/[0.06] bg-[#0a0c0f] p-3">
-              <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#d7dce5]">
+            <div className="mt-2.5 overflow-x-auto rounded border border-[#1e2930] bg-[#090d0f] p-3">
+              <pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-[#f1f5f9]">
                 <code>{consolidatedHeaders}</code>
               </pre>
             </div>
@@ -387,9 +409,14 @@ export function FindingsSection({
         </div>
       )}
 
-      <ul className="divide-y divide-white/[0.06] print:divide-gray-200">
+      <ul className="divide-y divide-[#1e2930] print:divide-gray-200">
         {category.findings.map((finding) => (
-          <FindingRow key={finding.id} finding={finding} domain={domain} />
+          <FindingRow
+            key={finding.id}
+            finding={finding}
+            domain={domain}
+            locale={locale}
+          />
         ))}
       </ul>
     </section>

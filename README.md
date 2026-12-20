@@ -1,8 +1,8 @@
-# header-lens `v1.0.0`
+# header-lens `v1.1.0`
 
 Edge-based HTTP security headers & DNS posture auditor built 100% on **Cloudflare Workers** (Static Assets + Hono API + optional KV, D1, and Turnstile).
 
-> **Production Ready (`v1.0.0`):** Defensive HTTP header & DoH DNS inspection, deterministic `0–100` scoring, copyable multi-platform remediation snippets, zero-dependency safe exports (Markdown, JSON, CWE-1236 CSV, PDF), edge caching in **Cloudflare KV**, anonymous Zero-PII telemetry in **Cloudflare D1**, and anti-bot verification via **Cloudflare Turnstile** — all with graceful degradation when optional bindings are not attached.
+> **Production Ready (`v1.1.0`):** Defensive HTTP header & DoH DNS inspection, deterministic `0–100` scoring, copyable multi-platform remediation snippets, zero-dependency safe exports (Markdown, JSON, CWE-1236 CSV, PDF), edge caching in **Cloudflare KV** (100% language-agnostic), anonymous Zero-PII telemetry in **Cloudflare D1**, anti-bot verification via **Cloudflare Turnstile**, full **bilingual `ES / EN` UI & exports** (auto-detected from browser language with `localStorage` persistence), and the shared dark-first **Suite Contract** visual identity with [`ci-lens`](https://ci-lens.caceresmynor.workers.dev).
 
 ## Purpose
 
@@ -56,7 +56,7 @@ flowchart LR
 
 | Method & Path | Payload | Description | Responses |
 | --- | --- | --- | --- |
-| `GET /api/health` | — | Liveness check + active runtime capabilities (never exposes secrets) | `200` `{ status: "ok", service: "header-lens", version: "1.0.0", capabilities: { cache, telemetry, turnstile }, turnstileSiteKey }` |
+| `GET /api/health` | — | Liveness check + active runtime capabilities (never exposes secrets) | `200` `{ status: "ok", service: "header-lens", version: "1.1.0", capabilities: { cache, telemetry, turnstile }, turnstileSiteKey }` |
 | `GET /api/stats` | — | Anonymous aggregated community telemetry from D1 (graceful empty fallback if unbound) | `200` `{ enabled, totalAudits, averageScore, gradeDistribution, controlAdoption }` |
 | `POST /api/validate` | `{ "domain": "example.com" }` | Validates and normalizes a public FQDN through the anti-SSRF filter | `200` `{ valid: true, domain }` · `400` `{ valid: false, code, error }` |
 | `POST /api/audit` | `{ "target": "example.com", "turnstileToken"?: "..." }` | Runs Turnstile verification (when configured), checks KV cache (`audit:v1:<domain>`), runs parallel HTTP + DoH audit, records anonymous D1 telemetry on live scans | `200` `AuditReport` (with `cache` metadata) · `400` invalid/SSRF · `403` Turnstile required/failed · `502` upstream error / redirect loop · `504` timeout (> 4000 ms) |
