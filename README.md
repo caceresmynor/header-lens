@@ -201,6 +201,14 @@ npm audit --audit-level=high
   npm run dev
   ```
 
+## Suite DevSecOps / Open-Source
+
+`header-lens` is part of an open-source, Zero-PII DevSecOps suite deployed on Cloudflare Workers:
+
+- **[Mynor Cáceres · Hub](https://caceresmynor-hub.caceresmynor.workers.dev/)** — Central portfolio and project index.
+- **[`ci-lens`](https://ci-lens.caceresmynor.workers.dev/)** — GitHub Actions & CI/CD security posture analyzer.
+- **[`cert-sim`](https://cert-sim.caceresmynor.workers.dev/)** — Cybersecurity certification exam simulator.
+
 ## Security & Contributing
 
 - See [`SECURITY.md`](./SECURITY.md) for responsible vulnerability disclosure.

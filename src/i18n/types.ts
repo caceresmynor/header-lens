@@ -131,8 +131,9 @@ export interface Messages {
   readonly footer: {
     readonly zeroPiiNotice: string;
     readonly ecosystemPrefix: string;
+    readonly hubLabel: string;
     readonly githubLabel: string;
-    readonly sisterToolPrefix: string;
+    readonly sisterToolsPrefix: string;
   };
   readonly exportReport: {
     readonly markdownTitlePrefix: string;
