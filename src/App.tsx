@@ -13,6 +13,7 @@ import { FindingsSection } from "./components/FindingsSection";
 import { ScoreSummaryCard } from "./components/ScoreSummaryCard";
 import { TelemetryCard } from "./components/TelemetryCard";
 import { TurnstileWidget } from "./components/TurnstileWidget";
+import { SUITE_LINKS } from "./config/suiteLinks";
 import {
   detectInitialLocale,
   getMessages,
@@ -68,9 +69,6 @@ const SAMPLE_TARGETS: readonly SampleTarget[] = [
   { label: "metadata.google.internal", value: "metadata.google.internal" },
   { label: "example.com:8080", value: "example.com:8080" },
 ];
-
-const GITHUB_REPO_URL = "https://github.com/caceresmynor/header-lens";
-const CI_LENS_URL = "https://ci-lens.caceresmynor.workers.dev";
 
 const VALID_GRADES = new Set<string>(["A+", "A", "B", "C", "D", "F"]);
 const VALID_STATUSES = new Set<string>(["pass", "warn", "fail", "info"]);
@@ -761,7 +759,19 @@ export default function App() {
           <div className="no-print flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-[#1e2930]/80 pt-2.5 text-[11px] text-[#64748b]">
             <span>{messages.footer.ecosystemPrefix}</span>
             <a
-              href={GITHUB_REPO_URL}
+              href={SUITE_LINKS.hub}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#10b981]"
+            >
+              <span>{messages.footer.hubLabel}</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+            <span aria-hidden="true" className="text-[#2d3d47]">
+              ·
+            </span>
+            <a
+              href={SUITE_LINKS.githubRepo}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#f1f5f9]"
@@ -772,15 +782,27 @@ export default function App() {
             <span aria-hidden="true" className="text-[#2d3d47]">
               ·
             </span>
-            <span className="inline-flex items-center gap-1">
-              <span>{messages.footer.sisterToolPrefix}</span>
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{messages.footer.sisterToolsPrefix}</span>
               <a
-                href={CI_LENS_URL}
+                href={SUITE_LINKS.ciLens}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#10b981]"
               >
                 <span>ci-lens</span>
+                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </a>
+              <span aria-hidden="true" className="text-[#2d3d47]">
+                ·
+              </span>
+              <a
+                href={SUITE_LINKS.certSim}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-[#94a3b8] transition-colors hover:text-[#10b981]"
+              >
+                <span>cert-sim</span>
                 <ExternalLink className="h-3 w-3" aria-hidden="true" />
               </a>
             </span>

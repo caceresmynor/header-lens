@@ -83,9 +83,10 @@ export const es: Messages = {
   },
   footer: {
     zeroPiiNotice: "Zero PII · Sin almacenamiento de dominios ni cookies",
-    ecosystemPrefix: "Ecosistema:",
+    ecosystemPrefix: "Suite:",
+    hubLabel: "Mynor Cáceres · Hub",
     githubLabel: "GitHub",
-    sisterToolPrefix: "Herramienta hermana:",
+    sisterToolsPrefix: "Herramientas:",
   },
   exportReport: {
     markdownTitlePrefix: "Auditoría de postura HTTP y DNS:",
